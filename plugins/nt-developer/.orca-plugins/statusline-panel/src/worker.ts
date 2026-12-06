@@ -3,11 +3,11 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { buildAnswer, parseOpenChats, parseSessionFile, type Workspace } from './band'
+import { buildAnswer, type FocusedContext, parseOmittedHosts, parseOpenChats, parseSessionFile, type Workspace } from './band'
 import type { PanelAnswer, SessionFile } from './protocol'
 import { runTool } from './run'
 import { trustWorkspaces } from './trust'
-import { forgetWslHomes, runningWslHomes } from './wsl'
+import { forgetWslHomes, runningWsl } from './wsl'
 
 /** nt-developer の mod がセッションごとの中身を書く、ホームの下のフォルダ。 */
 const statuslineDir = (home: string) => join(home, '.claude', 'nt-developer', 'statusline')
@@ -74,22 +74,34 @@ async function listWorkspaces(orca: OrcaWorkerApi): Promise<Workspace[]> {
   return list ?? []
 }
 
-let chats: { ids: Set<string>; at: number } | undefined
+let chats: { ids: Set<string>; distros: string; at: number } | undefined
 
 /** deactivate のたびに進める。止める前に走り出した取得の結果を、次に動かしたときのキャッシュに残さないため。 */
 let generation = 0
 
-/** Orca で開いている Chat の ID。取れなければ空にする。 */
-async function listOpenChats(): Promise<Set<string>> {
-  if (chats && Date.now() - chats.at < CHATS_TTL_MS) return chats.ids
+/** CLI が対象外と返したホストのうち、動いている WSL のものを1つずつ指定して取り直した、開いている Chat の ID。止まっている distro と WSL 以外のホストには問い合わせない。 */
+async function runningWslChats(bin: string, omittedHosts: readonly string[], distros: readonly string[]): Promise<string[]> {
+  const running = new Set(distros.map(distro => `wsl:${distro}`))
+  const hosts = omittedHosts.filter(host => running.has(host.toLowerCase()))
+  const outputs = await Promise.all(hosts.map(host => runTool(bin, ['agent', 'list', '--json', '--environment', host])))
+
+  return outputs.flatMap(stdout => (stdout ? [...parseOpenChats(stdout.toString('utf8'))] : []))
+}
+
+/** Orca で開いている Chat の ID。`distros` の WSL が CLI の対象外なら、その Chat も足す。取れなければ空にする。 */
+async function listOpenChats(distros: readonly string[]): Promise<Set<string>> {
+  const key = distros.join('\n')
+  if (chats && chats.distros === key && Date.now() - chats.at < CHATS_TTL_MS) return chats.ids
 
   const started = generation
   for (const bin of orcaBins()) {
     const stdout = await runTool(bin, ['agent', 'list', '--json'])
     if (stdout === undefined) continue
 
-    const ids = parseOpenChats(stdout.toString('utf8'))
-    if (started === generation) chats = { ids, at: Date.now() }
+    const text = stdout.toString('utf8')
+    const wslChats = distros.length > 0 ? await runningWslChats(bin, parseOmittedHosts(text), distros) : []
+    const ids = new Set([...parseOpenChats(text), ...wslChats])
+    if (started === generation) chats = { ids, distros: key, at: Date.now() }
 
     return ids
   }
@@ -97,18 +109,33 @@ async function listOpenChats(): Promise<Set<string>> {
   return new Set()
 }
 
-/** セッションを読むフォルダ。別ホストのワークスペースにフォーカスしていれば、動いている WSL のホームの下も読む。 */
-async function sessionDirs(otherHost: boolean): Promise<string[]> {
-  const wslHomes = otherHost ? await runningWslHomes() : []
+/** 最後に Orca が値付きで返した、見ているワークスペース。 */
+let lastContext: FocusedContext | undefined
 
-  return [localSessionDir(), ...wslHomes.map(statuslineDir)]
+/** 値付きの答えなら覚える。 */
+function rememberContext(context: FocusedContext | null): void {
+  if (context?.workspaceId) lastContext = context
+}
+
+/** 見ているワークスペースを返さない答えなら、最後に値付きで返ったのが別ホストのワークスペースのときに限り、それに置き換える。手元のワークスペースでは null を「何も見ていない」として受け入れる。 */
+function focusedContext(context: FocusedContext | null, list: readonly Workspace[]): FocusedContext | null {
+  rememberContext(context)
+  if (context?.workspaceId) return context
+
+  const last = lastContext
+  if (last && !list.some(w => w.id === last.workspaceId)) return last
+
+  return context
 }
 
 async function answer(orca: OrcaWorkerApi): Promise<PanelAnswer> {
-  const [context, list, openChats] = await Promise.all([orca.host.call('workspace.readContext').catch(() => null), listWorkspaces(orca), listOpenChats()])
+  const [read, list] = await Promise.all([orca.host.call('workspace.readContext').catch(() => null), listWorkspaces(orca)])
+  const context = focusedContext(read, list)
   const focusedId = context?.workspaceId
   focusedOnOtherHost = Boolean(focusedId) && !list.some(w => w.id === focusedId)
-  const files = (await Promise.all((await sessionDirs(focusedOnOtherHost)).map(readSessions))).flat()
+  const wsl = focusedOnOtherHost ? await runningWsl() : []
+  const dirs = [localSessionDir(), ...wsl.map(w => statuslineDir(w.home))]
+  const [files, openChats] = await Promise.all([Promise.all(dirs.map(readSessions)).then(found => found.flat()), listOpenChats(wsl.map(w => w.distro))])
 
   return buildAnswer(files, context, list, openChats, Date.now())
 }
@@ -152,7 +179,8 @@ function trust(orca: OrcaWorkerApi): Promise<void> {
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('panel.get', () => answer(orca))
-  orca.events.on('workspace.changed', async () => {
+  orca.events.on('workspace.changed', async ({ context }) => {
+    rememberContext(context)
     workspaces = undefined
     await Promise.all([trust(orca), postAnswer(orca, false)])
   })
@@ -178,6 +206,7 @@ export function deactivate(): void {
   generation += 1
   workspaces = undefined
   chats = undefined
+  lastContext = undefined
   focusedOnOtherHost = false
   lastPosted = undefined
   forgetWslHomes()

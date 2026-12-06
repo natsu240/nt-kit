@@ -24,7 +24,22 @@ export function parseSessionFile(text: string): SessionFile | undefined {
   }
 }
 
-type AgentList = { result?: { agents?: { kind?: unknown; orcaSessionId?: unknown }[] } }
+type AgentList = { result?: { agents?: { kind?: unknown; orcaSessionId?: unknown }[]; hostScope?: { omittedHostIds?: unknown } } }
+
+/** 対象外のホストの ID の接頭辞。後ろは `agent list --environment` に渡す ID を URL エンコードしたもの。 */
+const RUNTIME_HOST = 'runtime:'
+
+/** `orca agent list --json` の出力から、一覧の対象外になったホストの `--environment` に渡す ID を取る。読めなければ空にする。 */
+export function parseOmittedHosts(stdout: string): string[] {
+  try {
+    const omitted = (JSON.parse(stdout) as AgentList).result?.hostScope?.omittedHostIds
+    if (!Array.isArray(omitted)) return []
+
+    return omitted.filter((id): id is string => typeof id === 'string' && id.startsWith(RUNTIME_HOST)).map(id => decodeURIComponent(id.slice(RUNTIME_HOST.length)))
+  } catch {
+    return []
+  }
+}
 
 /** `orca agent list --json` の出力から、開いている Chat の ID を取る。読めなければ空にする。 */
 export function parseOpenChats(stdout: string): Set<string> {

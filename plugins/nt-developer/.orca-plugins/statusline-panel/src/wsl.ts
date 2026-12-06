@@ -35,17 +35,19 @@ async function distroHome(bin: string, distro: string): Promise<string | undefin
   return home
 }
 
-/** 動いている WSL のホームを、Windows から読めるパス（UNC）で返す。止まっている WSL は起こさない。 */
-export async function runningWslHomes(): Promise<string[]> {
+export type RunningWsl = { distro: string; home: string }
+
+/** 動いている WSL の distro の名前（小文字）と、ホームの Windows から読めるパス（UNC）を返す。止まっている WSL は起こさない。 */
+export async function runningWsl(): Promise<RunningWsl[]> {
   const bin = wslBin()
   if (!bin) return []
 
   const stdout = await runTool(bin, ['-l', '--running', '-q'])
   if (!stdout) return []
 
-  const found = await Promise.all([...parseDistroList(stdout)].map(distro => distroHome(bin, distro)))
+  const found = await Promise.all([...parseDistroList(stdout)].map(async distro => ({ distro, home: await distroHome(bin, distro) })))
 
-  return found.filter((home): home is string => home !== undefined)
+  return found.filter((wsl): wsl is RunningWsl => wsl.home !== undefined)
 }
 
 export function forgetWslHomes(): void {
