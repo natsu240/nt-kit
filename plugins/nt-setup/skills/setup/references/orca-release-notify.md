@@ -1,6 +1,6 @@
 # orca-release-notify
 
-Orca（`stablyai/orca`）の正式リリースを定期的に見て、記録より新しいものが出たときだけ Sonnet の claude に普段の使い方と好みに刺さる変更へ絞って日本語で要約させ、自分が起票した Issue の前回からの動きを添えて、持ち主への通知として`~/.claude/state/owner-notify/queue/` に積み、owner-notify ジョブが Slack の DM へ届ける。
+Orca（`stablyai/orca`）の正式リリースを定期的に見て、記録より新しいものが出たときだけ Sonnet の claude に普段の使い方と好みに刺さる変更へ絞って日本語で要約させ、自分が起票した Issue の前回からの動きを添えて、持ち主への通知として`~/.claude/state/owner-notify/queue/` に積み、owner-notify ジョブが bot のチャットへ届ける。
 
 ## 前提
 

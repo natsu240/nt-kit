@@ -4,7 +4,6 @@ import { register as guardAutomations } from './automations-close/guard'
 import { register as guardBotSoul } from './bot-soul/guard'
 import { register as checkupGaps, startCheckupGaps } from './checkup-gaps/register'
 import { sync, takeNotices } from './copy-sync/sync'
-import { register as issueHistory, startIssueHistory } from './issue-history/search'
 import { isAttended } from './shell/chat-ui'
 import { register as techNewsSent, startTechNewsSent } from './tech-news/sent'
 
@@ -14,13 +13,11 @@ export const register: Register = (on, options) => {
   guardBotSoul(on, options)
   guardAutomations(on, options)
   techNewsSent(on, options)
-  issueHistory(on, options)
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await startCheckupGaps($)
     await startTechNewsSent($)
-    await startIssueHistory($)
     // 最初の session.start は最初の入力より前に待たれるので、裏で走らせる。
     if (await isAttended($, e.isInteractive)) {
       $.clock.after(0, () => void sync($))

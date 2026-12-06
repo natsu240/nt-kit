@@ -16,7 +16,7 @@ PROMPT_TEMPLATE="${VERSION_NOTIFY_PROMPT:-$HOME/.claude/scripts/version-upgrade-
 SUMMARY_FILE="$STATE_DIR/summary.md"
 INTERESTS_FILE="$HOME/.claude/scripts/version-upgrade-notify-interests.md"
 CHANGELOG_URL="https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md"
-# setup の owner-notify ジョブが Orca の bot から Slack の DM へ届ける。
+# setup の owner-notify ジョブが Orca の bot のチャットへ届ける。
 OWNER_NOTIFY_QUEUE="$HOME/.claude/state/owner-notify/queue"
 # 同じ失敗を毎回繰り返してトークンを使い続けないための打ち切り回数。
 MAX_CONSECUTIVE_FAILURES=3

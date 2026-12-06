@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Orca の新しい正式リリースを普段の使い方と好みに刺さる変更に絞って要約し、自分の Issue の動きと一緒に owner-notify から Slack の DM へ届ける（orca automations。BOT があればその bot で動かす）
+# Orca の新しい正式リリースを普段の使い方と好みに刺さる変更に絞って要約し、自分の Issue の動きと一緒に owner-notify から bot のチャットへ届ける（orca automations。BOT があればその bot で動かす）
 FILES=(
   "orca-release-notify.sh|~/.claude/scripts/orca-release-notify.sh|755"
   "orca-release-notify-prompt.md|~/.claude/scripts/orca-release-notify-prompt.md|644"

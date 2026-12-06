@@ -1,6 +1,6 @@
 # version-upgrade-notify
 
-Claude Code の CHANGELOG.md の先頭の見出しを定期的に見て、記録と違うバージョンが出ていたときだけ Haiku の claude に日本語で要約させ、持ち主への通知として`~/.claude/state/owner-notify/queue/` に積み、owner-notify ジョブが Slack の DM へ届ける。
+Claude Code の CHANGELOG.md の先頭の見出しを定期的に見て、記録と違うバージョンが出ていたときだけ Haiku の claude に日本語で要約させ、持ち主への通知として`~/.claude/state/owner-notify/queue/` に積み、owner-notify ジョブが bot のチャットへ届ける。
 
 ## 前提
 

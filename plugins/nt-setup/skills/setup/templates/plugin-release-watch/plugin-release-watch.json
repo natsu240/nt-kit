@@ -1,5 +1,0 @@
-{
-  "watch": { "owner": "__WATCH_OWNER__", "repo": "__WATCH_REPO__" },
-  "target": { "owner": "__TARGET_OWNER__", "repo": "__TARGET_REPO__", "path": "__TARGET_DIR__" },
-  "label": "__ISSUE_LABEL__"
-}
