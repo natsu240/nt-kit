@@ -34,7 +34,7 @@ https://github.com/natsu240/nt-kit/blob/main/plugins/nt-setup/skills/setup-and-c
 
 | MCP サーバー | 役割 | 事前準備 |
 |---|---|---|
-| google-workspace | Google Workspace の操作 | `GOOGLE_OAUTH_CLIENT_ID`・`GOOGLE_OAUTH_CLIENT_SECRET` を環境変数に設定 |
+| google-workspace | Google Workspace の操作 | OAuth の ID とシークレットを、環境変数 `GOOGLE_OAUTH_CLIENT_ID`・`GOOGLE_OAUTH_CLIENT_SECRET`、`~/.claude/secrets/google-workspace-oauth-client-id`・`google-workspace-oauth-client-secret`（権限 600）、macOS の Keychain（同じ名前のサービス）、WSL では Windows の資格情報マネージャー（同じ名前の汎用資格情報）のどれかに置く。そろわなければ起動しない |
 
 ### ブラウザ操作 (nt-developer)
 

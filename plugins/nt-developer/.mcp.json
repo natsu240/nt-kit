@@ -1,9 +1,8 @@
 {
   "mcpServers": {
     "google-workspace": {
-      "command": "uvx",
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/google-workspace-mcp.sh",
       "args": [
-        "workspace-mcp==2.7.1",
         "--tools",
         "gmail",
         "drive",
@@ -16,11 +15,7 @@
         "tasks",
         "contacts",
         "appscript"
-      ],
-      "env": {
-        "GOOGLE_OAUTH_CLIENT_ID": "${GOOGLE_OAUTH_CLIENT_ID}",
-        "GOOGLE_OAUTH_CLIENT_SECRET": "${GOOGLE_OAUTH_CLIENT_SECRET}"
-      }
+      ]
     }
   }
 }
