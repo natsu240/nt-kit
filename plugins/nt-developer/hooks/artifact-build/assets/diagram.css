@@ -1,0 +1,110 @@
+:root {
+  /* AWS Architecture Icons のグループプリセットの枠線色。公式の値なので共通トークンに寄せない */
+  --g-account: #e7157b;
+  --g-cloud: #232f3e;
+  --g-region: #00a4a6;
+  --g-vpc: #8c4fff;
+  --g-public: #7aa116;
+  --g-private: #00a4a6;
+  --external: #6b746f;
+}
+
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; }
+figure { margin: 0; display: grid; gap: 12px; }
+.fig-scroll { overflow-x: auto; display: flex; justify-content: center; }
+figure svg { display: block; width: 100%; height: auto; }
+figcaption { font-size: 13.5px; font-weight: 600; color: var(--text-muted); border-left: 3px solid var(--accent-soft); padding-left: 12px; white-space: pre-line; }
+
+/* アイコンのスプライト置き場。参照専用なので見えない位置に置く */
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+svg text { font-family: var(--font-body); fill: var(--text); }
+svg .t-title { font-size: 13.5px; font-weight: 700; }
+svg .t-sub { font-size: 11.5px; font-weight: 600; fill: var(--text-muted); }
+svg .t-free { font-size: 13px; font-weight: 700; }
+/* 線や枠の上に載る文字は地色で縁取る */
+svg .t-lab, svg .t-zone, svg .t-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
+svg .t-lab { font-size: 11.5px; font-weight: 600; fill: var(--text-muted); }
+svg .t-zone { font-size: 12.5px; font-weight: 700; }
+
+svg .tone-muted { fill: var(--text-muted); }
+svg .tone-faint { fill: var(--text-faint); }
+svg .tone-accent { fill: var(--accent); }
+svg .tone-warn { fill: var(--warn); }
+svg .tone-danger { fill: var(--danger); }
+
+svg .node { stroke-width: 1.5; }
+svg .node-plain { fill: var(--surface); stroke: var(--text); }
+svg .node-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .node-warn { fill: var(--warn-soft); stroke: var(--warn); }
+svg .node-danger { fill: var(--danger-soft); stroke: var(--danger); }
+svg .node-soft { fill: var(--surface-alt); stroke: var(--border); }
+svg .node-ghost { fill: none; stroke: var(--text-faint); stroke-dasharray: 5 4; }
+
+/* グループ枠は AWS 公式のプリセットに合わせ、塗りなしの実線にする */
+svg .zone { fill: none; stroke-width: 1.6; }
+svg .zone-account { stroke: var(--g-account); }
+svg .zone-cloud { stroke: var(--g-cloud); }
+svg .zone-region { stroke: var(--g-region); stroke-dasharray: 6 4; }
+svg .zone-vpc { stroke: var(--g-vpc); }
+svg .zone-public { stroke: var(--g-public); fill: color-mix(in srgb, var(--g-public) 6%, transparent); }
+svg .zone-private { stroke: var(--g-private); fill: color-mix(in srgb, var(--g-private) 6%, transparent); }
+/* AZ はサブネットの枠と見分けられるよう濃い太い破線にする */
+svg .zone-az { stroke: var(--text-muted); stroke-width: 2; stroke-dasharray: 8 5; }
+/* AWS のグループではない囲み（CI・端末・操作のまとまり）は破線で区別する */
+svg .zone-other { stroke: var(--text-faint); stroke-dasharray: 7 5; }
+svg .zone-group { stroke: var(--border); stroke-dasharray: 4 4; }
+svg .zone-cluster { fill: var(--surface); stroke: var(--text-muted); stroke-dasharray: 6 4; }
+svg .panel { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+svg .panel-accent { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+svg .lz-account { fill: var(--g-account); }
+svg .lz-cloud { fill: var(--g-cloud); }
+svg .lz-region { fill: var(--g-region); }
+svg .lz-vpc { fill: var(--g-vpc); }
+svg .lz-public { fill: var(--g-public); }
+svg .lz-private { fill: var(--g-private); }
+svg .lz-muted { fill: var(--text-muted); }
+svg .divider { stroke: var(--border); stroke-dasharray: 4 4; }
+
+svg .flow { fill: none; stroke-width: 1.6; }
+svg .flow.dashed { stroke-dasharray: 6 4; }
+svg .flow-accent { stroke: var(--accent); }
+svg .flow-plain { stroke: var(--text); }
+svg .flow-ext { stroke: var(--external); stroke-dasharray: 6 4; }
+svg .flow-warn { stroke: var(--warn); }
+svg .flow-danger { stroke: var(--danger); }
+svg .mk-accent { fill: var(--accent); }
+svg .mk-plain { fill: var(--text); }
+svg .mk-ext { fill: var(--external); }
+svg .mk-warn { fill: var(--warn); }
+svg .mk-danger { fill: var(--danger); }
+
+/* ✓ ! ? のカード */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--border); border-left: 5px solid var(--border); border-radius: 6px; padding: 10px 12px; background: var(--surface); }
+.tile.ok { border-left-color: var(--accent); }
+.tile.warn { border-left-color: var(--warn); background: #fffdf8; }
+.tile.todo { border-left-color: var(--text-faint); background: var(--surface-alt); }
+.tile.ng { border-left-color: var(--danger); }
+.tile .t { font-weight: 700; font-size: 14px; }
+.tile .r { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-top: 2px; }
+.tile .mark { float: right; font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
+.tile.ok .mark, .lg-ok { color: var(--accent); }
+.tile.warn .mark, .lg-warn { color: var(--warn); }
+.tile.todo .mark, .lg-todo { color: var(--text-faint); }
+.tile.ng .mark, .lg-ng { color: var(--danger); }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 10px; font-size: 12.5px; font-weight: 700; color: var(--text-muted); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.fact { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 6px; padding: 14px 18px; }
+.fact p { margin: 4px 0 0; font-size: 14px; color: var(--text-muted); }
+
+/* 開閉できる図・節 */
+.fold > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; margin-bottom: 6px; }
+.fold > summary .kicker { order: -1; flex-basis: 100%; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: "▸"; color: var(--accent); font-size: 14px; transition: transform 0.15s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold > summary h2 { margin: 0; }
+.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fold:not([open]) > summary h2 { color: var(--text-muted); }

@@ -1,0 +1,34 @@
+{
+  "index_patterns": ["claude-hook-denials*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "mod": { "type": "keyword" },
+        "tool": { "type": "keyword" },
+        "reason": { "type": "keyword" },
+        "session_id": { "type": "keyword" },
+        "agent_id": { "type": "keyword" },
+        "project": { "type": "keyword" },
+        "doc_keys": { "type": "keyword" },
+        "doc_sources": { "type": "keyword" },
+        "keywords": { "type": "keyword" },
+        "doc_count": { "type": "integer" },
+        "followup": { "type": "keyword" },
+        "skip_reasons": { "type": "text" },
+        "opened_count": { "type": "integer" },
+        "skipped_count": { "type": "integer" },
+        "nudged": { "type": "boolean" },
+        "violation_count": { "type": "integer" },
+        "pending_count": { "type": "integer" },
+        "judged_violation_count": { "type": "integer" },
+        "judged_false_positive_count": { "type": "integer" }
+      }
+    }
+  }
+}

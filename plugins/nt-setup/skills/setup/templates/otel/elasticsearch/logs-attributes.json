@@ -1,0 +1,11 @@
+{
+  "properties": {
+    "workflow.name": {
+      "type": "text",
+      "analyzer": "kuromoji_normalize",
+      "fields": {
+        "keyword": { "type": "keyword", "ignore_above": 256 }
+      }
+    }
+  }
+}

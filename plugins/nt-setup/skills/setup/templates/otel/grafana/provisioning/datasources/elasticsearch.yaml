@@ -1,0 +1,13 @@
+apiVersion: 1
+datasources:
+  - name: Elasticsearch
+    uid: claude-otel-es
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    isDefault: true
+    jsonData:
+      index: logs-generic.otel-default
+      timeField: "@timestamp"
+      logMessageField: event_name
+      logLevelField: severity_text

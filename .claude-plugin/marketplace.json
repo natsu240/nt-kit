@@ -1,0 +1,19 @@
+{
+  "name": "nt-kit",
+  "description": "natsu240 が個人開発に使う Claude Code のプラグインマーケットプレイス。開発用の nt-developer と定期ジョブのセットアップ用の nt-setup の2つに分かれている。",
+  "owner": {
+    "name": "natsu240"
+  },
+  "plugins": [
+    {
+      "name": "nt-developer",
+      "description": "開発ワークフロー全般をまとめた plugin。Git・自分の差分のコードレビュー（deep-review）・コードスタイル規約・実装計画管理・Web調査・ブラウザ操作・Mac アプリの画面操作・トークン消費分析・過去の会話の検索・ステータスライン・MCP サーバー設定・出力スタイル等を提供する。",
+      "source": "./plugins/nt-developer"
+    },
+    {
+      "name": "nt-setup",
+      "description": "定期ジョブのセットアップ専用 plugin。自動更新・掃除・監視・通知・OTel と、自分宛ての緊急の用件・1日3回 Web で調べた技術ニュース・週1回の Claude の応答の長さの集計を Orca の bot のチャットで知らせる通知を、聞き取った値で launchd（macOS）/ systemd（Linux）/ orca automations に登録し、写しをテンプレートに合わせて保つ。Orca の bot の定義を正本として持ち、bot の SOUL.md を合わせて直接の書き込みを止める。",
+      "source": "./plugins/nt-setup"
+    }
+  ]
+}

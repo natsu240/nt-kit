@@ -1,0 +1,8 @@
+[Unit]
+Description=nt-kit のプラグインを最新にする
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.claude/scripts/nt-plugin-auto-update.sh
+StandardOutput=append:%h/.claude/scripts/nt-plugin-auto-update-stdout.log
+StandardError=append:%h/.claude/scripts/nt-plugin-auto-update-stderr.log

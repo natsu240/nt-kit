@@ -1,0 +1,16 @@
+{
+  "name": "nt-setup",
+  "description": "個人用の Claude Code プラグインの定期ジョブの部分。自動更新・掃除・監視・通知・OTel と Orca の bot のジョブを launchd（macOS）/ systemd（Linux）/ orca automations に登録し、写しと bot の定義を正本に合わせて保つ。他の人は setup-and-checkup で環境の点検だけに使え。",
+  "version": "1.0.0",
+  "author": {
+    "name": "natsu240"
+  },
+  "license": "UNLICENSED",
+  "keywords": [
+    "setup",
+    "otel",
+    "launchd",
+    "systemd",
+    "orca"
+  ]
+}
