@@ -1,0 +1,10 @@
+[Unit]
+Description=キャッシュ掃除を毎日3時に動かす
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+# 3時に PC が止まっていた日は、次に起きたときに1回動かす。
+Persistent=true
+
+[Install]
+WantedBy=timers.target

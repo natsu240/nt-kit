@@ -1,0 +1,9 @@
+[Unit]
+Description=コンテナの掃除を登録時とその後1日ごとに動かす
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1d
+
+[Install]
+WantedBy=timers.target

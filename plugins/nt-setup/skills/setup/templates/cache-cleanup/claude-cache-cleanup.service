@@ -1,0 +1,8 @@
+[Unit]
+Description=uv・npm・Homebrew のキャッシュと Claude Code の旧版を消す
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.claude/scripts/cache-cleanup.sh
+StandardOutput=append:%h/.claude/scripts/cache-cleanup-stdout.log
+StandardError=append:%h/.claude/scripts/cache-cleanup-stderr.log

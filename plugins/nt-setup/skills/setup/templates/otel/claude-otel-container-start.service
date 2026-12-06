@@ -1,0 +1,16 @@
+[Unit]
+Description=Claude Code OTel stack (Collector / Elasticsearch / Grafana) をログイン時に起動する
+# docker.service は system 側のユニットで user unit からは Requires= で束縛できないので、順序だけ指定する。
+After=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# compose up -d を1回叩いて終わるので、終了後も起動済みとして扱わせる。
+RemainAfterExit=yes
+ExecStart=/bin/bash %h/.claude/otel/start-compose.sh
+StandardOutput=append:%h/.claude/otel/container-start-stdout.log
+StandardError=append:%h/.claude/otel/container-start-stderr.log
+
+[Install]
+WantedBy=default.target

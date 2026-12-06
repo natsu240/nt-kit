@@ -1,0 +1,11 @@
+[Unit]
+Description=プラグインの自動更新を __INTERVAL_SECONDS__ 秒ごとに動かす
+
+[Timer]
+OnActiveSec=0
+OnUnitActiveSec=__INTERVAL_SECONDS__s
+# 既定の精度は1分で、それより短い間隔が1分にまとめられる。
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

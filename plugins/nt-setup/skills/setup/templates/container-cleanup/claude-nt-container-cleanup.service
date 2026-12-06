@@ -1,0 +1,8 @@
+[Unit]
+Description=Docker / Podman の使われていないボリューム・イメージ・作業用コンテナを消す
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.claude/scripts/nt-container-cleanup.sh
+StandardOutput=append:%h/.claude/scripts/nt-container-cleanup-stdout.log
+StandardError=append:%h/.claude/scripts/nt-container-cleanup-stderr.log
