@@ -1,0 +1,10 @@
+# 作業用スクラッチ
+.scratch/
+
+# Python バイトコードキャッシュ
+__pycache__/
+*.pyc
+
+# ローカル専用の設定
+claude.local.json
+CLAUDE.local.md

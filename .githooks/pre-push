@@ -1,0 +1,58 @@
+#!/bin/bash
+# git push 前に、skill / hook / mod の検査とテストをローカルで実行する。
+set -euo pipefail
+
+source "$(dirname "$0")/lib-worktree-hook.sh"
+run_worktree_hook "$0" "$@"
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# git は hook に GIT_DIR を渡し、worktree からの push では絶対パスになるため、テストが一時リポジトリへ向けた `git -C <一時ディレクトリ>` までこのリポジトリを操作対象にしてしまう（実際に main の全ファイルが消え、リモートまで書き換わった）。
+# テスト側にも同じ unset を入れているが、テストを足すたびに書き忘れる余地を消す。
+unset GIT_DIR GIT_WORK_TREE
+
+echo "push前チェックを実行します..."
+
+bash scripts/validate-skills.sh
+for plugin_dir in plugins/*/ .claude/skills/*/; do
+  [ -f "$plugin_dir/.claude-plugin/plugin.json" ] || continue
+  claude plugin validate "$plugin_dir" --strict
+done
+for test_file in plugins/*/tests/*.test.js; do
+  [ -f "$test_file" ] || continue
+  node "$test_file"
+done
+for test_file in plugins/*/tests/*.test.sh; do
+  [ -f "$test_file" ] || continue
+  bash "$test_file"
+done
+for plugin_dir in plugins/*/ .claude/skills/*/; do
+  grep -q '"modules"' "$plugin_dir/hooks/hooks.json" 2>/dev/null || continue
+  claude plugin test "$plugin_dir"
+done
+# Orca プラグインは `claude plugin test` が読まないドット始まりのフォルダに置いてあるので、Orca の検査で回す。
+if command -v orca >/dev/null; then
+  for orca_dir in plugins/*/.orca-plugins/*/; do
+    [ -f "$orca_dir/orca-plugin.json" ] || continue
+    orca plugin validate "$orca_dir" --json >/dev/null
+    # WSL に入る Orca の CLI はテスト用の部品（orca-test-register.mjs）を持たず、どのプラグインでも読み込みで落ちる。
+    if ! orca_out="$(orca plugin test "$orca_dir" 2>&1)"; then
+      if grep -q "Cannot find module '.*/orca-test-register.mjs'" <<<"$orca_out"; then
+        echo "この Orca の CLI はテスト用の部品を持たないので、Orca プラグインのテストを飛ばす: $orca_dir" >&2
+        continue
+      fi
+      printf '%s\n' "$orca_out"
+      exit 1
+    fi
+  done
+fi
+
+bash scripts/check-version-bump.test.sh
+
+git fetch --quiet origin main || echo "origin/main を取得できなかったため、手元の origin/main で比較します。" >&2
+if git rev-parse --verify --quiet origin/main >/dev/null; then
+  bash scripts/check-version-bump.sh origin/main HEAD
+fi
+
+echo "push前チェック: 全部通過"

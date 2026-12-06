@@ -1,0 +1,59 @@
+#!/bin/bash
+# plugins/ 配下を触ったコミットで plugin.json の version 更新を忘れる事故を機械的に防ぐ（上げる桁のルールは CLAUDE.md にある）。
+set -euo pipefail
+
+source "$(dirname "$0")/lib-worktree-hook.sh"
+run_worktree_hook "$0" "$@"
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# マージコミットは検査しない。差分は自分側の親と比べて出るため、取り込んだ側だけが上げた version は差分に現れない。
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+staged_files="$(git diff --cached --name-only)"
+
+touched_plugins="$(echo "$staged_files" | grep -oE '^plugins/[^/]+/' | sed -E 's#^plugins/##; s#/$##' | sort -u || true)"
+
+if [ -z "$touched_plugins" ]; then
+  exit 0
+fi
+
+missing=0
+
+# version は PR で1回だけ上げるので、ブランチが base から上げ済みのプラグインは検査しない。
+base_commit="$(git merge-base HEAD "$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)" 2>/dev/null || true)"
+
+version_line() {
+  git show "$1:$2" 2>/dev/null | grep -E '^[[:space:]]*"version"' || true
+}
+
+while IFS= read -r plugin; do
+  [ -z "$plugin" ] && continue
+  plugin_json="plugins/$plugin/.claude-plugin/plugin.json"
+
+  if [ -n "$base_commit" ] && [ "$(version_line "$base_commit" "$plugin_json")" != "$(version_line HEAD "$plugin_json")" ]; then
+    continue
+  fi
+
+  if ! echo "$staged_files" | grep -qF "$plugin_json"; then
+    echo "エラー: plugins/$plugin/ を変更していますが $plugin_json がステージされていません（version 更新を忘れていませんか）" >&2
+    missing=1
+    continue
+  fi
+
+  if ! git diff --cached -- "$plugin_json" | grep -qE '^[+-][[:space:]]*"version"'; then
+    echo "エラー: $plugin_json はステージされていますが version フィールドが変わっていません（plugins/$plugin/ の変更に対する version 更新を忘れていませんか）" >&2
+    missing=1
+  fi
+done <<< "$touched_plugins"
+
+if [ "$missing" -ne 0 ]; then
+  echo "" >&2
+  echo "CLAUDE.md のとおり、plugins/ 配下を触った場合は該当プラグインの plugin.json の version を同じコミットに含めてください（上げる桁は変更の種類で決め、判断できないときは patch に倒してください）。" >&2
+  exit 1
+fi
+
+exit 0

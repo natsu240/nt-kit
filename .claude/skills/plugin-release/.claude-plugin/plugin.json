@@ -1,0 +1,8 @@
+{
+  "name": "plugin-release",
+  "version": "0.3.0",
+  "description": "このリポジトリで gh pr merge が成功したら、plugin.json の version を上げたプラグインのタグと GitHub Release を作る。",
+  "author": {
+    "name": "natsu240"
+  }
+}
