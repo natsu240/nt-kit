@@ -19,7 +19,6 @@ const session: SessionView = {
     links: [
       { kind: 'plan', target: '/w/issue-1/plan.md' },
       { kind: 'issue', label: '#1', title: '帯を直す', target: 'https://github.com/o/r/issues/1' },
-      { kind: 'linear', label: 'ABC-1' },
     ],
   },
 }

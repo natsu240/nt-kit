@@ -1,7 +1,7 @@
 export {}
 
 /** パネルのボタンの種類。`plan`・`planCandidate` の行き先は絶対パス、ほかは URL。 */
-export type PanelLinkKind = 'app' | 'plan' | 'planCandidate' | 'notion' | 'linear' | 'issue' | 'pr'
+export type PanelLinkKind = 'app' | 'plan' | 'planCandidate' | 'issue' | 'pr'
 
 export type PanelLink = { kind: PanelLinkKind; target?: string; label?: string; title?: string }
 

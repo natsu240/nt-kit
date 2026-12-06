@@ -87,9 +87,9 @@ export const complaintRate = (row: WeekRow) => (row.prompts === 0 ? 0 : (row.com
 
 const date = (ms: number) => jstMinute(ms).slice(5, 10).replace('-', '/')
 
-/** 週ごとの表と、直近の週に長さの不満を言ったセッションを、Slack にそのまま貼れる文面にする。発言の本文は外へ出さない。 */
+/** 週ごとの表と、直近の週に長さの不満を言ったセッションを、bot のチャットにそのまま出せる文面にする。発言の本文は外へ出さない。 */
 export function formatReport(rows: readonly WeekRow[]): string {
-  const lines = ['*Claude の応答の長さ（週ごと、JST の月曜始まり）*', '```', '週        発言  不満/100件  応答p50  応答p90']
+  const lines = ['**Claude の応答の長さ（週ごと、JST の月曜始まり）**', '```', '週        発言  不満/100件  応答p50  応答p90']
   for (const r of rows) lines.push(`${date(r.start)}〜  ${String(r.prompts).padStart(5)}  ${complaintRate(r).toFixed(2).padStart(10)}  ${String(r.p50).padStart(7)}  ${String(r.p90).padStart(7)}`)
   lines.push('```')
 

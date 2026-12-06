@@ -6,7 +6,7 @@ import { gh, git } from '../shell/process'
 import { localConfig, worktreeBaseBranch } from '../shell/repo'
 import { syncBase } from './base-sync'
 
-export type PrepareInput = { pr?: number; base?: string; head?: string; linear_id?: string; labels?: string[]; edit_approved?: boolean }
+export type PrepareInput = { pr?: number; base?: string; head?: string; labels?: string[]; edit_approved?: boolean }
 
 type PrView = {
   number: number
@@ -131,8 +131,8 @@ export async function preparePr($: EngineInterface, root: string, input: Prepare
   const changed = await changedFiles($, root, pr?.number, base === '' ? undefined : `${baseRef}...${headRef}`)
   const labels = await estimateLabels($, root, changed, (pr?.labels ?? []).map(l => l.name))
 
-  const created: Record<string, unknown> = { env_keys: [], env_files: [], linear_id: input.linear_id ?? '', issues: [], merge_count: 0 }
-  if (mode === 'create' && base !== '') Object.assign(created, await createMaterials($, root, { baseRef, headRef, branch, changed, linearId: input.linear_id }))
+  const created: Record<string, unknown> = { env_keys: [], env_files: [], issues: [], merge_count: 0 }
+  if (mode === 'create' && base !== '') Object.assign(created, await createMaterials($, root, { baseRef, headRef, branch, changed }))
 
   const config = await localConfig($, root)
   const edited = mode === 'edit' && pr !== undefined && (pr.author.login === me || input.edit_approved === true) ? await addToPr($, root, pr, me, input.labels ?? labels, agentId) : undefined
@@ -179,13 +179,13 @@ async function addToPr(
 }
 
 const ENV_NOTE =
-  'env_keys と env_files の差分を読め。この PR で新しく参照し始め、リポジトリの外で誰かが値を入れるキー（.env の例ファイルのキー・コードが読むキー・ワークフローが読む secrets. / vars.・compose や infra が外から受け取る変数 等）があるときだけ、報告の最後に「`<キー名>` を <設定する場所> に設定するよう、チームに共有してください」と添えろ。ファイルの中で値まで決めている変数・GitHub が自動で渡す GITHUB_TOKEN・base 側で既に参照しているキーだけなら添えるな'
+  'env_keys と env_files の差分を読め。この PR で新しく参照し始め、リポジトリの外で誰かが値を入れるキー（.env の例ファイルのキー・コードが読むキー・ワークフローが読む secrets. / vars.・compose や infra が外から受け取る変数 等）があるときだけ、報告の最後に「自分で `<キー名>` を <設定する場所> に設定し忘れないように」と自分への注意として添えろ。ファイルの中で値まで決めている変数・GitHub が自動で渡す GITHUB_TOKEN・base 側で既に参照しているキーだけなら添えるな'
 
-/** 新しく作るときだけ要る材料（環境変数・チケット ID・Issue・統合 PR か）。 */
+/** 新しく作るときだけ要る材料（環境変数・Issue・統合 PR か）。 */
 async function createMaterials(
   $: EngineInterface,
   root: string,
-  args: { baseRef: string; headRef: string; branch: string; changed: readonly string[]; linearId: string | undefined },
+  args: { baseRef: string; headRef: string; branch: string; changed: readonly string[] },
 ): Promise<Record<string, unknown>> {
   const { baseRef, headRef, branch, changed } = args
   const range = `${baseRef}...${headRef}`
@@ -196,9 +196,6 @@ async function createMaterials(
     if (/^[+-][ \t]*(env|environment):|^[+-][ \t]+-?[ \t]*[A-Z][A-Z0-9_]+[:=]/m.test(fileDiff)) envFiles.push(f)
   }
   const log = (await git($, root, ['log', '--format=%s%n%b', `${baseRef}..${headRef}`])).stdout
-  const linearId =
-    args.linearId ||
-    ([...`${branch}\n${log}`.matchAll(/[A-Za-z]{2,10}-[0-9]+(?:\.[0-9])?/g)].map(m => m[0]).find(id => !/^issue-/i.test(id) && !/\.[0-9]$/.test(id)) ?? '').toUpperCase()
   const numbers = [
     ...new Set([/^issue-([0-9]+)/.exec(branch)?.[1], /^([0-9]+)-/.exec(branch)?.[1], ...[...log.matchAll(/#([0-9]+)|\/issues\/([0-9]+)/g)].map(m => m[1] ?? m[2])].filter((n): n is string => n !== undefined)),
   ].sort((a, b) => Number(a) - Number(b))
@@ -211,5 +208,5 @@ async function createMaterials(
 
   const keys = envKeys(diff)
 
-  return { env_keys: keys, env_files: envFiles, ...(keys.length > 0 || envFiles.length > 0 ? { env_note: ENV_NOTE } : {}), linear_id: linearId, issues, merge_count: mergeCount }
+  return { env_keys: keys, env_files: envFiles, ...(keys.length > 0 || envFiles.length > 0 ? { env_note: ENV_NOTE } : {}), issues, merge_count: mergeCount }
 }
