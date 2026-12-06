@@ -17,7 +17,6 @@ const session: SessionView = {
     context: { percent: 91, tokens: 182000, window: 200000 },
     cache: { hitRatio: 0.967, misses: 1 },
     links: [
-      { kind: 'plan', target: '/w/issue-1/plan.md' },
       { kind: 'issue', label: '#1', title: '帯を直す', target: 'https://github.com/o/r/issues/1' },
     ],
   },
@@ -55,18 +54,15 @@ test('利用枠を一番上に1回だけ出し、セッションをカードで�
   await view.unmount()
 })
 
-test('Issue は押すとブラウザで開き、計画書は worker に開かせる', async () => {
+test('Issue は押すとブラウザで開く', async () => {
   const host = mockHost({
-    requests: { 'panel.get': () => ({ ...answer, sessions: [session] }), 'plan.open': () => ({ opened: true }) },
+    requests: { 'panel.get': () => ({ ...answer, sessions: [session] }) },
     results: { 'shell.openExternal': { opened: true } },
   })
   const view = await mount(panel, { host })
   await view.press({ text: 'Issue #1' })
-  await view.press({ text: '計画書' })
   const opened = host.calls.filter(c => c.method === 'shell.openExternal').map(c => c.params)
   assert.deepEqual(opened, [{ url: 'https://github.com/o/r/issues/1' }])
-  const requested = host.calls.filter(c => c.method === 'plugin.request').map(c => c.params)
-  assert.ok(requested.some(p => (p as { name: string }).name === 'plan.open'))
   await view.unmount()
 })
 

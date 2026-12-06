@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "nt-statusline",
   "name": "nt-developer の帯",
-  "version": "0.3.0",
-  "description": "フォーカス中のワークスペースの Claude Code のセッションと利用枠を右サイドバーに出し、計画書・Issue・PR などを開くボタンを並べる。Orca に載っている手元の git リポジトリを Claude Code の信頼済みにする。",
+  "version": "0.4.0",
+  "description": "フォーカス中のワークスペースの Claude Code のセッションと利用枠を右サイドバーに出し、Issue・PR などを開くボタンを並べる。Orca に載っている手元の git リポジトリを Claude Code の信頼済みにする。",
   "engines": {
     "orca": ">=1.4.248"
   },

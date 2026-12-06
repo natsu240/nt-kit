@@ -1,7 +1,7 @@
 export {}
 
-/** パネルのボタンの種類。`plan`・`planCandidate` の行き先は絶対パス、ほかは URL。 */
-export type PanelLinkKind = 'app' | 'plan' | 'planCandidate' | 'issue' | 'pr'
+/** パネルのボタンの種類。行き先は URL。 */
+export type PanelLinkKind = 'app' | 'issue' | 'pr'
 
 export type PanelLink = { kind: PanelLinkKind; target?: string; label?: string; title?: string }
 
@@ -52,8 +52,6 @@ declare module 'orca' {
   interface PluginRequests {
     /** フォーカス中のワークスペースのセッションと利用枠。 */
     'panel.get': { output: PanelAnswer }
-    /** 計画書を Orca のエディタで開く。開けなければ Mac の既定のアプリで開く。 */
-    'plan.open': { input: { path: string }; output: { opened: boolean } }
   }
   interface PluginPanelEvents {
     /** mod が書き直したときか、フォーカス中のワークスペースが変わったとき。 */

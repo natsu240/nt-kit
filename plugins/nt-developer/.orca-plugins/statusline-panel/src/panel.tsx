@@ -1,5 +1,5 @@
 import { atom, Badge, Box, Button, EmptyState, type IconName, type OrcaNode, plugin, Progress, read, Row, set, shell, Stack, Text, type PanelContext } from 'orca'
-import { basename, clockTime, dateTime, groupDigits, hitTone, isPlan, isWebUrl, projectedTone, remaining, roundTo, usageTone, windowLabel } from './band'
+import { basename, clockTime, dateTime, groupDigits, hitTone, isWebUrl, projectedTone, remaining, roundTo, usageTone, windowLabel } from './band'
 import type { PanelLimit, PanelLinkKind, PanelAnswer, PanelData, PanelLink, SessionView } from './protocol'
 
 const answer = atom<PanelAnswer | null>(null)
@@ -12,27 +12,19 @@ export function setup(ctx: PanelContext): void {
 
 const LINKS: Record<PanelLinkKind, { icon: IconName; text: (link: PanelLink) => string }> = {
   app: { icon: 'globe', text: () => 'ローカル' },
-  plan: { icon: 'file-text', text: () => '計画書' },
-  planCandidate: { icon: 'file', text: () => '計画書の候補' },
   issue: { icon: 'info', text: link => `Issue ${link.label ?? ''}`.trim() },
   pr: { icon: 'branch', text: link => `PR ${link.label ?? ''}`.trim() },
 }
 
-function openLink(link: PanelLink): void {
-  if (isPlan(link)) {
-    if (link.target) void plugin.request('plan.open', { path: link.target })
-    return
-  }
-
-  if (isWebUrl(link.target)) void shell.openExternal(link.target)
+function openLink(target: string | undefined): void {
+  if (isWebUrl(target)) void shell.openExternal(target)
 }
 
 function LinkButton({ link }: { link: PanelLink }) {
   const { icon, text } = LINKS[link.kind]
-  const canOpen = isPlan(link) ? link.target !== undefined : isWebUrl(link.target)
 
   return (
-    <Button size="xs" variant="outline" icon={icon} tooltip={link.title ?? link.target} disabled={!canOpen} onPress={() => openLink(link)}>
+    <Button size="xs" variant="outline" icon={icon} tooltip={link.title ?? link.target} disabled={!isWebUrl(link.target)} onPress={() => openLink(link.target)}>
       {text(link)}
     </Button>
   )

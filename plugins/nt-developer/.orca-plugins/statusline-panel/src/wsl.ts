@@ -1,0 +1,53 @@
+import { runTool } from './run'
+
+/** `wsl.exe`。Windows 以外には無い。テストは `NT_STATUSLINE_WSL` で差し替える。 */
+const wslBin = () => process.env.NT_STATUSLINE_WSL ?? (process.platform === 'win32' ? 'wsl.exe' : undefined)
+
+const homes = new Map<string, string>()
+
+/** `wsl.exe` の出力を文字にする。UTF-16LE で返す版もあるので、NUL を含めば UTF-16LE として読む。 */
+export function decodeWslOutput(stdout: Buffer): string {
+  const text = stdout.includes(0) ? stdout.toString('utf16le') : stdout.toString('utf8')
+
+  return text.replace(/^\uFEFF/, '')
+}
+
+/** `wsl.exe -l --running -q` の出力から、動いている distro の名前を小文字で取る。 */
+export function parseDistroList(stdout: Buffer): Set<string> {
+  return new Set(
+    decodeWslOutput(stdout)
+      .split(/\r?\n/)
+      .map(line => line.trim().toLowerCase())
+      .filter(line => line !== ''),
+  )
+}
+
+async function distroHome(bin: string, distro: string): Promise<string | undefined> {
+  const cached = homes.get(distro)
+  if (cached) return cached
+
+  const stdout = await runTool(bin, ['-d', distro, '-e', 'sh', '-c', 'wslpath -w "$HOME"'])
+  const home = stdout && decodeWslOutput(stdout).trim()
+  if (!home) return undefined
+
+  homes.set(distro, home)
+
+  return home
+}
+
+/** 動いている WSL のホームを、Windows から読めるパス（UNC）で返す。止まっている WSL は起こさない。 */
+export async function runningWslHomes(): Promise<string[]> {
+  const bin = wslBin()
+  if (!bin) return []
+
+  const stdout = await runTool(bin, ['-l', '--running', '-q'])
+  if (!stdout) return []
+
+  const found = await Promise.all([...parseDistroList(stdout)].map(distro => distroHome(bin, distro)))
+
+  return found.filter((home): home is string => home !== undefined)
+}
+
+export function forgetWslHomes(): void {
+  homes.clear()
+}

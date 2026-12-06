@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
@@ -26,33 +26,62 @@ const workspaces = [
 
 const context = (workspaceId: string, terminals: { id: string; title?: string }[] = []) => ({ workspaceId, branch: 'issue-1', displayName: 'issue-1', terminals })
 
+const writeSessions = (dir: string, files: Record<string, unknown>) => {
+  mkdirSync(dir, { recursive: true })
+  for (const [name, value] of Object.entries(files)) writeFileSync(join(dir, name), typeof value === 'string' ? value : JSON.stringify(value))
+}
+
 /** セッションの JSON を置いたフォルダで worker を動かし、失敗しても監視を止めてフォルダを消す。`openChats` を渡さなければ Orca の CLI は失敗する。 */
 async function withWorker(
   files: Record<string, unknown>,
   results: Record<string, unknown>,
-  body: (worker: Worker, host: Host) => Promise<void>,
+  body: (worker: Worker, host: Host, dir: string) => Promise<void>,
   openChats?: string[],
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'nt-statusline-'))
   process.env.NT_STATUSLINE_SESSION_DIR = dir
   process.env.CLAUDE_CONFIG_DIR = dir
-  const orca = join(dir, 'orca')
+  const orca = join(dir, 'orca.mjs')
   const agents = (openChats ?? []).map(id => ({ orcaSessionId: id, kind: 'chat', agent: 'claude' }))
-  const script = openChats ? `printf '%s' '${JSON.stringify({ ok: true, result: { agents: [...agents, { orcaSessionId: 'term', kind: 'terminal' }] } })}'` : 'exit 1'
-  writeFileSync(orca, `#!/bin/sh\n${script}\n`)
-  chmodSync(orca, 0o755)
+  const output = JSON.stringify({ ok: true, result: { agents: [...agents, { orcaSessionId: 'term', kind: 'terminal' }] } })
+  writeFileSync(orca, openChats ? `process.stdout.write(${JSON.stringify(output)})\n` : 'process.exit(1)\n')
   process.env.NT_STATUSLINE_ORCA = orca
-  for (const [name, value] of Object.entries(files)) writeFileSync(join(dir, name), typeof value === 'string' ? value : JSON.stringify(value))
+  writeSessions(dir, files)
 
   const host = mockHost({ results: { 'workspace.list': { workspaces, truncated: false }, ...results } })
   const worker = await mountWorker(main, { host, events: ['workspace.changed'] })
   try {
-    await body(worker, host)
+    await body(worker, host, dir)
   } finally {
     await worker.deactivate()
+    delete process.env.NT_STATUSLINE_WSL
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+/** 偽の `wsl.exe` を、監視している手元のフォルダの外の `home` に置く。`running` の distro が動いていることにし、ホームには `home` を返す。受けた引数の一覧を返す関数を返す。 */
+function fakeWsl(running: string[], home: string): () => string[][] {
+  const log = join(home, 'wsl.log')
+  const script = [
+    "import { appendFileSync } from 'node:fs'",
+    'const args = process.argv.slice(2)',
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')`,
+    `process.stdout.write(args[0] === '-l' ? ${JSON.stringify(running.map(r => `${r}\r\n`).join(''))} : ${JSON.stringify(`${home}\n`)})`,
+  ].join('\n')
+  const bin = join(home, 'wsl.mjs')
+  writeFileSync(bin, script)
+  process.env.NT_STATUSLINE_WSL = bin
+
+  return () =>
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => JSON.parse(line) as string[])
+}
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+const wslSessionDir = (home: string) => join(home, '.claude', 'nt-developer', 'statusline')
 
 test('フォーカス中のワークスペースのセッションだけを始めた順に並べ、同じブランチの別フォルダのセッションは出さない', async () => {
   const now = Date.now()
@@ -129,17 +158,6 @@ test('利用枠を受け取った時刻がどのセッションにも無けれ�
   })
 })
 
-test('計画書は出しているリンクにあるものだけを Orca のエディタで開く', async () => {
-  const plan = { kind: 'plan', target: '/w/issue-1/plan.md' } as const
-  const files = { 'a.json': file('a', { workspaceId: 'ws-1', panel: { context: { percent: 1, tokens: 1, window: 200000 }, links: [plan] } }) }
-  await withWorker(files, { 'workspace.readContext': context('ws-1'), 'editor.open': { opened: true } }, async (worker, host) => {
-    assert.deepEqual(await worker.request('plan.open', { path: plan.target }), { opened: true })
-    assert.deepEqual(await worker.request('plan.open', { path: '/etc/hosts' }), { opened: false })
-    const opened = host.calls.filter(c => c.method === 'editor.open').map(c => c.params)
-    assert.deepEqual(opened, [{ workspaceId: 'ws-1', path: 'plan.md' }])
-  })
-})
-
 test('ワークスペースを切り替えたら選び直してパネルへ送る', async () => {
   const files = { 'c.json': file('c', { workspaceId: 'ws-2', cwd: '/w/main' }) }
   await withWorker(files, { 'workspace.readContext': context('ws-2') }, async worker => {
@@ -147,6 +165,17 @@ test('ワークスペースを切り替えたら選び直してパネルへ送�
     const last = worker.posts.at(-1)
     assert.equal(last?.event, 'panel.changed')
     assert.equal((last?.payload as { sessions: { sessionId: string }[] }).sessions[0]?.sessionId, 'c')
+  })
+})
+
+test('手元のセッションは書き直されるたびに、中身が同じでもパネルへ送る', async () => {
+  const files = { 'a.json': file('a', { workspaceId: 'ws-1' }) }
+  await withWorker(files, { 'workspace.readContext': context('ws-1') }, async (worker, host, dir) => {
+    await worker.emit('workspace.changed', { context: context('ws-1') })
+    const posted = worker.posts.length
+    writeSessions(dir, files)
+    await wait(1_000)
+    assert.ok(worker.posts.length > posted)
   })
 })
 
@@ -183,5 +212,58 @@ test('Orca の CLI が失敗したら停止中のセッションを出さない'
   const files = { 'ended.json': file('ended', { workspaceId: 'ws-1', orcaSessionId: 'chat-1', endedAt: Date.now() }) }
   await withWorker(files, { 'workspace.readContext': context('ws-1') }, async worker => {
     assert.deepEqual((await worker.request('panel.get')).sessions, [])
+  })
+})
+
+test('フォーカス中のワークスペースが手元の一覧に無ければ、動いている WSL のホームのセッションも読む', async () => {
+  const files = { 'local.json': file('local', { workspaceId: 'ws-wsl', cwd: '/home/u/repo', startedAt: 1 }) }
+  await withWorker(files, { 'workspace.readContext': context('ws-wsl') }, async worker => {
+    const home = mkdtempSync(join(tmpdir(), 'nt-wsl-home-'))
+    writeSessions(wslSessionDir(home), { 'w.json': file('w', { workspaceId: 'ws-wsl', cwd: '/home/u/repo', startedAt: 2 }) })
+    fakeWsl(['Ubuntu'], home)
+    assert.deepEqual(
+      (await worker.request('panel.get')).sessions.map(s => s.sessionId),
+      ['local', 'w'],
+    )
+  })
+})
+
+test('手元のワークスペースにフォーカスしていれば WSL に問い合わせない', async () => {
+  await withWorker({}, { 'workspace.readContext': context('ws-1') }, async worker => {
+    const calls = fakeWsl(['Ubuntu'], mkdtempSync(join(tmpdir(), 'nt-wsl-home-')))
+    await worker.request('panel.get')
+    assert.throws(() => calls())
+  })
+})
+
+test('動いている WSL が無ければホームを引かず、WSL を起こさない', async () => {
+  await withWorker({}, { 'workspace.readContext': context('ws-wsl') }, async worker => {
+    const calls = fakeWsl([], mkdtempSync(join(tmpdir(), 'nt-wsl-home-')))
+    await worker.request('panel.get')
+    assert.ok(calls().length > 0)
+    assert.deepEqual(
+      calls().filter(args => args[0] !== '-l'),
+      [],
+    )
+  })
+})
+
+test('別ホストのワークスペースにフォーカスしている間は読み直し、中身が変わったときだけパネルへ送る', async () => {
+  await withWorker({}, { 'workspace.readContext': context('ws-wsl') }, async worker => {
+    const home = mkdtempSync(join(tmpdir(), 'nt-wsl-home-'))
+    writeSessions(wslSessionDir(home), { 'a.json': file('a', { workspaceId: 'ws-wsl', cwd: '/home/u/repo', startedAt: 1 }) })
+    fakeWsl(['Ubuntu'], home)
+    await worker.emit('workspace.changed', { context: context('ws-wsl') })
+    const posted = worker.posts.length
+    await wait(3_500)
+    assert.equal(worker.posts.length, posted)
+
+    writeSessions(wslSessionDir(home), { 'b.json': file('b', { workspaceId: 'ws-wsl', cwd: '/home/u/repo', startedAt: 2 }) })
+    await wait(3_500)
+    assert.equal(worker.posts.length, posted + 1)
+    assert.deepEqual(
+      (worker.posts.at(-1)?.payload as { sessions: { sessionId: string }[] }).sessions.map(s => s.sessionId),
+      ['a', 'b'],
+    )
   })
 })
