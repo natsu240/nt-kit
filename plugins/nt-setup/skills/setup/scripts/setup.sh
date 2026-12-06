@@ -398,7 +398,7 @@ ensure_bot() {
 }
 
 # bot を作る・繋ぐ ask に添える手順。
-BOT_STEPS="orca computer で Orca の画面から作業しろ。「bot の一覧を取れなかった」なら Orca が起動しているかを確かめろ。定義（setup のフォルダの bots/<フォルダ名>/）のある bot は、SOUL.md に定義の SOUL.md、繋ぐ先に bot.sh の LINKED・LINKED_UNCHECKED を使え。定義の無い bot の SOUL.md は、1行目に担当（ユーザーに聞く）を書き、「bot の名前で外に書き込むな。orca bot reply・orca slack を使わず、起動元へ返事をするな」と書け。Who can ask は持ち主だけにし、権限は Full access のままにしろ。Slack のワークスペース・Google のアカウント・GitHub の組織とリポジトリは、押す前にユーザーに確認しろ。GitHub を繋ぐ bot は Orca GitHub アプリを対象の組織に入れさせ、管理者の承認で止まったらユーザーに相談しろ。"
+BOT_STEPS="orca computer で Orca の画面から作業しろ。「bot の一覧を取れなかった」なら Orca が起動しているかを確かめろ。定義（setup のフォルダの bots/<フォルダ名>/）のある bot は、SOUL.md に定義の SOUL.md、繋ぐ先に bot.sh の LINKED・LINKED_UNCHECKED を使え。定義の無い bot の SOUL.md は、1行目に担当（ユーザーに聞く）を書き、「bot の名前で外に書き込むな。orca bot reply・orca slack を使わず、起動元へ返事をするな」と書け。Who can ask は持ち主だけにし、権限は Full access のままにしろ。Google のアカウント・GitHub の組織とリポジトリは、押す前にユーザーに確認しろ。GitHub を繋ぐ bot は Orca GitHub アプリを対象の組織に入れさせ、管理者の承認で止まったらユーザーに相談しろ。"
 BOT_PROMPT_RULE="bot の名前で外に書き込むな。\`orca bot reply\`・\`orca slack\` を使うな。起動元への返事を最後のメッセージに書くな。"
 
 # 引数は名前・bot・プロンプト・起動（cron か、改行区切りの --on の条件）・事前チェック（空なら無し）・モデルと effort（"--model <id> --effort <level>"）・結果の出し先（既定 none）・プロンプト末尾の禁止文（既定 BOT_PROMPT_RULE）の順だ。
@@ -426,18 +426,6 @@ register_bot() {
     return 1
   fi
   echo "orca automations に登録した: ${name}（bot: ${bot}）"
-}
-
-# 持ち主に知らせる bot のジョブの結果の出し先。SLACK_DM の値があればその Slack の DM、無ければ bot のチャットにする。
-dm_or_chat() {
-  local dm
-  dm="$(val SLACK_DM)"
-  if [[ -z "$dm" ]]; then
-    printf chat
-    return 0
-  fi
-
-  printf 'channel:%s' "$dm"
 }
 
 # BOT の値が空なら今の orca automations に、あればその bot に登録する。引数は register_orca と同じで、bot のときは動かす場所を使わない。

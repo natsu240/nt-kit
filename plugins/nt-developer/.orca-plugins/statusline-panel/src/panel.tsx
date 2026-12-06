@@ -14,8 +14,6 @@ const LINKS: Record<PanelLinkKind, { icon: IconName; text: (link: PanelLink) => 
   app: { icon: 'globe', text: () => 'ローカル' },
   plan: { icon: 'file-text', text: () => '計画書' },
   planCandidate: { icon: 'file', text: () => '計画書の候補' },
-  notion: { icon: 'book', text: () => 'Notion' },
-  linear: { icon: 'flag', text: link => link.label ?? 'Linear' },
   issue: { icon: 'info', text: link => `Issue ${link.label ?? ''}`.trim() },
   pr: { icon: 'branch', text: link => `PR ${link.label ?? ''}`.trim() },
 }

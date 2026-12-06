@@ -121,7 +121,7 @@ export type NkDeveloper = {
   toast: (e: { text: string }) => Promise<void>
   /** ターミナル画面か Orca の ChatUI で人が見ている起動か。 */
   attended: (e: { isInteractive: boolean }) => Promise<boolean>
-  /** 持ち主宛ての通知を Orca の bot から Slack の DM へ届けるよう積む。積めなかった理由か、積めたら空文字を返す。 */
+  /** 持ち主宛ての通知を Orca の bot のチャットへ届けるよう積む。積めなかった理由か、積めたら空文字を返す。 */
   notifyOwner: (e: { subject: string; body: string }) => Promise<string>
 }
 

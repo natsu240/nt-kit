@@ -24,8 +24,6 @@ setup_home() {
   bin="$home/.local/bin"
   mkdir -p "$bin" "$home/.claude/scripts"
   sed -e "s|__HOME__|$home|g" "$TEMPLATES_DIR/$template" >"$home/.claude/scripts/t.sh"
-  mkdir -p "$home/target/.git"
-  printf '{"watch": {"owner": "o", "repo": "w"}, "target": {"owner": "o", "repo": "t", "path": "%s/target"}, "label": "l"}\n' "$home" >"$home/.claude/plugin-release-watch.json"
   printf 'prompt\n' >"$home/.claude/scripts/t-prompt.md"
 
   cat >"$bin/date" <<'EOF'
@@ -73,7 +71,6 @@ run_at() {
 targets=(
   "version-upgrade-notify/version-upgrade-notify.sh|20261009|20261010"
   "orca-release-notify/orca-release-notify.sh|20261009|20261010"
-  "plugin-release-watch/plugin-release-watch.sh|20261009|20261010"
 )
 
 for target in "${targets[@]}"; do

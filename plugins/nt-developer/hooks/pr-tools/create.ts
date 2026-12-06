@@ -20,13 +20,6 @@ export type CreateInput = {
   attach?: string[]
   /** PR の Development 欄へ紐付ける Issue の番号。 */
   issues?: number[]
-  /** タイトルに無ければ先頭に `[<ID>] ` を付ける。 */
-  linear_id?: string
-}
-
-/** linear_id がタイトルに無ければ、先頭に `[<ID>] ` を付ける。 */
-export function titleWithLinearId(title: string, linearId: string | undefined): string {
-  return !linearId || title.toUpperCase().includes(linearId.toUpperCase()) ? title : `[${linearId}] ${title}`
 }
 
 const LINK_ATTEMPTS = 3
@@ -207,7 +200,7 @@ function createArgs(input: CreateInput, bodyFile: string): string[] {
     '--base',
     input.base ?? '',
     '--title',
-    titleWithLinearId(input.title ?? '', input.linear_id),
+    input.title ?? '',
     '--body-file',
     bodyFile,
     '--assignee',

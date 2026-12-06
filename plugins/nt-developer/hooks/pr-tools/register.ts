@@ -25,14 +25,13 @@ const STRINGS = { type: 'array', items: { type: 'string' } } as const
 export async function startPrTools($: EngineInterface): Promise<void> {
   await $.tool.register({
     name: shortName(TOOL.prepare),
-    description: 'PR を作る・編集する前の判定（mode・base の候補・遅れ・label・環境変数・チケット ID・Issue・計画・統合 PR か）を返す。作るときは base から遅れていれば取り込み、編集するときは無い assignee・label を足す。',
+    description: 'PR を作る・編集する前の判定（mode・base の候補・遅れ・label・環境変数・Issue・計画・統合 PR か）を返す。作るときは base から遅れていれば取り込み、編集するときは無い assignee・label を足す。',
     inputSchema: {
       type: 'object',
       properties: {
         pr: { type: 'number' },
         base: { type: 'string' },
         head: { type: 'string' },
-        linear_id: { type: 'string' },
         labels: { ...STRINGS, description: '編集で足す label。省くと推定した label' },
         edit_approved: { type: 'boolean', description: '他人の PR の編集をユーザーが承認した' },
       },
@@ -54,7 +53,6 @@ export async function startPrTools($: EngineInterface): Promise<void> {
         labels: STRINGS,
         attach: { ...STRINGS, description: "'<パス>#<説明>'。本文の ![説明](<パス>) と同じパスにしろ" },
         issues: { type: 'array', items: { type: 'number' }, description: 'Development 欄へ紐付ける Issue の番号' },
-        linear_id: { type: 'string', description: 'タイトルに無ければ先頭に [<ID>] を付ける' },
       },
     },
   })
@@ -91,7 +89,7 @@ export async function startPrTools($: EngineInterface): Promise<void> {
   })
   await $.tool.register({
     name: shortName(TOOL.ownerNotify),
-    description: '無人実行で、PR・仕様から決められず人の判断が要る質問を、持ち主へ Orca の bot から Slack の DM で知らせる。知らせたら返信せずに止まれ。',
+    description: '無人実行で、PR・仕様から決められず人の判断が要る質問を、持ち主へ Orca の bot のチャットで知らせる。知らせたら返信せずに止まれ。',
     inputSchema: {
       type: 'object',
       required: ['subject', 'body'],

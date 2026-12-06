@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import { run } from './process'
 
 /**
- * 持ち主宛ての通知を1件積み、nt-setup の owner-notify ジョブに Orca の bot から Slack の DM へ届けさせる。積めなかったら理由を、積めたら空文字を返す。
+ * 持ち主宛ての通知を1件積み、nt-setup の owner-notify ジョブに Orca の bot のチャットへ届けさせる。積めなかったら理由を、積めたら空文字を返す。
  */
 export async function notifyBot($: EngineInterface, subject: string, body: string): Promise<string> {
   const queue = `${(await $.env.get('HOME')) ?? ''}/.claude/state/owner-notify/queue`

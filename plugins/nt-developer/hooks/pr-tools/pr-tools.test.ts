@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import { memoryFs, ran, stubEngine, stubRepo } from '../testing'
 import { awaitingApproval, ciGuide, judgeRollup, ruleOnlyApproval } from './ci'
-import { captureSection, mdGrowthNote, mdTotals, planTickets, titleWithLinearId, withTickets } from './create'
+import { captureSection, mdGrowthNote, mdTotals, planTickets, withTickets } from './create'
 import { envKeys } from './prepare'
 
 describe('CI の結果', () => {
@@ -245,7 +245,7 @@ describe('環境変数の共有', () => {
     const prepare = async () => JSON.parse(String((await $.tool.call({ tool: 'mcp__nt-developer__pr_prepare', base: 'main' } as never)).result)) as Record<string, unknown>
     const withKey = await prepare()
     expect(withKey.env_keys).toEqual(['API_KEY'])
-    expect(withKey.env_note).toContain('チームに共有してください')
+    expect(withKey.env_note).toContain('設定し忘れないように')
     diff = '+++ b/a.ts\n+const x = 1\n'
     expect((await prepare()).env_note).toBeUndefined()
   })
@@ -496,15 +496,6 @@ describe('PR 本文の対象チケット', () => {
     await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '## 対象チケット\n\nなし（チケットの無い作業）\n', base: 'main' } as never)
     expect(files.get('/home/u/.claude/state/pr-create/1.md')).toContain('- [#5 計画](https://github.com/o/r/issues/5)')
     expect(files.get('/home/u/.claude/state/pr-create/1.md')).not.toContain('なし')
-  })
-})
-
-describe('PR のタイトル', () => {
-  test('Linear の ID がタイトルに無ければ先頭に付け、あれば付けない', () => {
-    expect(titleWithLinearId('直す', 'ABC-12')).toBe('[ABC-12] 直す')
-    expect(titleWithLinearId('[abc-12] 直す', 'ABC-12')).toBe('[abc-12] 直す')
-    expect(titleWithLinearId('直す', '')).toBe('直す')
-    expect(titleWithLinearId('直す', undefined)).toBe('直す')
   })
 })
 

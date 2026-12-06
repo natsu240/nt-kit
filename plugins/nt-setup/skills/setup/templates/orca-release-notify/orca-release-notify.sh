@@ -22,7 +22,7 @@ INPUT_DIR="$STATE_DIR/input"
 RELEASE_NOTES_FILE="$INPUT_DIR/release-notes.md"
 ISSUES_FILE="$INPUT_DIR/issues.md"
 RELEASE_REPO="stablyai/orca"
-# setup の owner-notify ジョブが Orca の bot から Slack の DM へ届ける。
+# setup の owner-notify ジョブが Orca の bot のチャットへ届ける。
 OWNER_NOTIFY_QUEUE="$HOME/.claude/state/owner-notify/queue"
 # 同じ失敗を毎回繰り返してトークンを使い続けないための打ち切り回数。
 MAX_CONSECUTIVE_FAILURES=3

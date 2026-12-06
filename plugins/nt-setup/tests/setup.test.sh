@@ -272,47 +272,30 @@ check "既定の禁止文で登録する bot は結果をどこにも投稿さ�
   "$(grep -c -- '--bot ' <<<"$line") $(grep -c -- '--results-to none' <<<"$line")"
 check "bot 宛てのプロンプトは bot の名前での書き込みを禁じる" 1 "$(grep -c 'orca bot reply.*を使うな' <<<"$line")"
 
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install urgent-notify BOT=monitor-bot GOOGLE_EMAIL=me@example.com >/dev/null
-line="$(created)"
-check "urgent-notify は bot に Haiku で1件登録する" "1 1" \
-  "$(grep -cF -- '--name urgent-notify --bot monitor-bot' <<<"$line") $(grep -cF -- '--model haiku --effort low' <<<"$line")"
-check "urgent-notify は SLACK_DM が空なら結果を bot のチャットに出す" 1 "$(grep -cF -- '--results-to chat' <<<"$line")"
-check "urgent-notify のプロンプトは外への書き込みと bot の名前での投稿を禁じる" 1 \
-  "$(grep -F 'ドキュメントに書き込むな' <<<"$line" | grep -c 'orca bot reply.*を使うな')"
-check "urgent-notify の出来事のファイル名に回ごとの乱数を付け、Dependabot は critical か high だけを緊急にする" "1 1" \
-  "$(grep -cF "$home/.claude/state/urgent-notify/event-<今の日時を数字だけで>-<8桁の乱数>.txt" <<<"$line") $(grep -cF 'Dependabot のアラートは深刻度が critical か high のものだけ' <<<"$line")"
-check "urgent-notify は Slack・GitHub・Gmail・カレンダーで起きる" \
-  "--on calendar.starting_soon before=1440 account=me@example.com|--on github.assigned|--on github.mentioned|--on gmail.new_email to=me@example.com account=me@example.com|--on slack.mentioned" \
-  "$(grep -oE -- '--on [a-z_.]+( [a-z]+=[^ ]+)*' <<<"$line" | sort | paste -sd '|' -)"
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install urgent-notify DEPENDABOT_REPOS=o/a,o/b >/dev/null
-check "DEPENDABOT_REPOS を渡すとそのリポジトリのアラートで起きる" 1 "$(created | grep -c -- '--on github.security_alert in=o/a,o/b')"
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install urgent-notify SLACK_DM=D123 >/dev/null
-check "urgent-notify は SLACK_DM があればその DM に結果を出す" 1 "$(created | grep -cF -- '--results-to channel:D123')"
-
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install tech-news BOT=monitor-bot SLACK_USER=U1 SLACK_DM=D123 ZENN_USER=me >/dev/null
+HOME="$home" BOTS=monitor-bot bash "$SETUP" install tech-news BOT=monitor-bot ZENN_USER=me >/dev/null
 line="$(created)"
 check "tech-news は bot に Opus で 9・13・18時の時刻起動で1件登録する" "1 1 1" \
   "$(grep -cF -- '--name tech-news --bot monitor-bot' <<<"$line") $(grep -cF -- '--model opus --effort medium' <<<"$line") $(grep -cF -- '--trigger 0 9,13,18 * * * --timezone Asia/Tokyo' <<<"$line")"
-check "tech-news は結果を DM に出し、外への書き込みと bot の名前での投稿を禁じる" "1 1" \
-  "$(grep -cF -- '--results-to channel:D123' <<<"$line") $(grep -F 'Notion に書き込むな' <<<"$line" | grep -c 'orca bot reply.*を使うな')"
-check "tech-news の指示文の写しに置き換え残しが無く、値を埋める" "0 1 1" \
-  "$(grep -c '__[A-Z_]*__' "$home/.claude/scripts/tech-news-prompt.md") $(grep -c 'Slack の ID `U1`' "$home/.claude/scripts/tech-news-prompt.md") $(grep -c 'zenn.dev/me' "$home/.claude/scripts/tech-news-prompt.md")"
-check "tech-news は持ち主の Slack の ID が無ければ止まる" 1 \
-  "$(HOME="$home" NT_SETUP_STATE_DIR="$home/other-state" BOTS=monitor-bot bash "$SETUP" install tech-news BOT=monitor-bot >/dev/null 2>&1; echo $?)"
+check "tech-news は結果を bot のチャットに出し、外への書き込みと bot の名前での投稿を禁じる" "1 1" \
+  "$(grep -cF -- '--results-to chat' <<<"$line") $(grep -F 'Notion に書き込むな' <<<"$line" | grep -c 'orca bot reply.*を使うな')"
+check "tech-news の指示文の写しに置き換え残しが無く、値を埋める" "0 1" \
+  "$(grep -c '__[A-Z_]*__' "$home/.claude/scripts/tech-news-prompt.md") $(grep -c 'zenn.dev/me' "$home/.claude/scripts/tech-news-prompt.md")"
+check "tech-news は BOT が無ければ止まる" 1 \
+  "$(HOME="$home" NT_SETUP_STATE_DIR="$home/other-state" BOTS=monitor-bot bash "$SETUP" install tech-news >/dev/null 2>&1; echo $?)"
 
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install reply-length-watch BOT=monitor-bot SLACK_DM=D123 >/dev/null
+HOME="$home" BOTS=monitor-bot bash "$SETUP" install reply-length-watch BOT=monitor-bot >/dev/null
 line="$(created)"
 check "reply-length-watch は bot に Sonnet で毎週月曜9時の時刻起動で1件登録する" "1 1 1" \
   "$(grep -cF -- '--name reply-length-watch --bot monitor-bot' <<<"$line") $(grep -cF -- '--model sonnet --effort low' <<<"$line") $(grep -cF -- '--trigger 0 9 * * 1 --timezone Asia/Tokyo' <<<"$line")"
-check "reply-length-watch は集計を呼ばせて結果を DM に出し、外への書き込みと bot の名前での投稿を禁じる" "1 1 1" \
-  "$(grep -cF -- 'reply_length_weekly' <<<"$line") $(grep -cF -- '--results-to channel:D123' <<<"$line") $(grep -F 'Notion に書き込むな' <<<"$line" | grep -c 'orca bot reply.*を使うな')"
+check "reply-length-watch は集計を呼ばせて結果を bot のチャットに出し、外への書き込みと bot の名前での投稿を禁じる" "1 1 1" \
+  "$(grep -cF -- 'reply_length_weekly' <<<"$line") $(grep -cF -- '--results-to chat' <<<"$line") $(grep -F 'Notion に書き込むな' <<<"$line" | grep -c 'orca bot reply.*を使うな')"
 
-HOME="$home" BOTS=monitor-bot bash "$SETUP" install owner-notify BOT=monitor-bot SLACK_DM=D123 >/dev/null
+HOME="$home" BOTS=monitor-bot bash "$SETUP" install owner-notify BOT=monitor-bot >/dev/null
 line="$(created)"
 check "owner-notify は bot に Haiku で 2:00〜7:00 を除く5分おきに1件登録する" "1 1 1" \
   "$(grep -cF -- '--name owner-notify --bot monitor-bot' <<<"$line") $(grep -cF -- '--model haiku --effort low' <<<"$line") $(grep -cF -- '--trigger */5 0-1,7-23 * * * --timezone Asia/Tokyo' <<<"$line")"
-check "owner-notify は積んだ通知があるときだけ起き、結果を DM に出す" "1 1" \
-  "$(grep -cF -- "--precheck bash $home/.claude/scripts/owner-notify.sh precheck" <<<"$line") $(grep -cF -- '--results-to channel:D123' <<<"$line")"
+check "owner-notify は積んだ通知があるときだけ起き、結果を bot のチャットに出す" "1 1" \
+  "$(grep -cF -- "--precheck bash $home/.claude/scripts/owner-notify.sh precheck" <<<"$line") $(grep -cF -- '--results-to chat' <<<"$line")"
 rm -rf "$home"
 
 echo "$((total - failures))/$total passed"

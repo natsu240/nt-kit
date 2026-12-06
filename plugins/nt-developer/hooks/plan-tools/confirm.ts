@@ -20,7 +20,7 @@ const ASK_WAIT_MS = 540_000
 const ASK_RUN_MS = 600_000
 
 /** coordinator への質問で、計画の全文の後に置く頼み。judgment-gate は答えに「確定」があるときだけ着手を通す。 */
-export const RELAY_REQUEST = '人にこの計画の全文を URL ごと見せて確定を聞き（人との Slack の DM があればそこで）、人の返事を orca orchestration reply でそのまま返して。確定なら「確定する」、直す点があればその内容を返して。自分で答えないで。確定待ちが複数あって返事がどれ宛てか読めなければ、どれかを人に聞いてから返して。'
+export const RELAY_REQUEST = '人にこの計画の全文を URL ごと見せて確定を聞き、人の返事を orca orchestration reply でそのまま返して。確定なら「確定する」、直す点があればその内容を返して。自分で答えないで。確定待ちが複数あって返事がどれ宛てか読めなければ、どれかを人に聞いてから返して。'
 
 /** 確定のダイアログの質問文。計画の中身の全文の後に、確定を聞く1文を置く。 */
 export function confirmBody(input: Required<Pick<ConfirmInput, 'background' | 'changes' | 'url'>> & Pick<ConfirmInput, 'checks'>): string {

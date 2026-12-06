@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Claude Code の新バージョンが出たら日本語で要約し、owner-notify から Slack の DM へ届ける（orca automations。BOT があればその bot で動かす）
+# Claude Code の新バージョンが出たら日本語で要約し、owner-notify から bot のチャットへ届ける（orca automations。BOT があればその bot で動かす）
 FILES=(
   "version-upgrade-notify.sh|~/.claude/scripts/version-upgrade-notify.sh|755"
   "version-upgrade-notify-prompt.md|~/.claude/scripts/version-upgrade-notify-prompt.md|644"
