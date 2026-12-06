@@ -19,7 +19,6 @@ const session = (sessionId: string, title: string, percent: number): SessionView
     cache: { hitRatio: 0.9672, misses: 2 },
     links: [
       { kind: 'app', target: 'http://localhost:8001' },
-      { kind: 'plan', target: '/w/issue-1/plans/plan.md' },
       { kind: 'issue', label: '#1643', title: 'パネルを直す', target: 'https://github.com/o/r/issues/1643' },
       { kind: 'pr', label: '#1644', title: 'パネルを直す', target: 'https://github.com/o/r/pull/1644' },
     ],

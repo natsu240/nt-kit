@@ -1,4 +1,4 @@
-import type { PanelAnswer, PanelLimit, PanelLink, SessionFile, SessionView } from './protocol'
+import type { PanelAnswer, PanelLimit, SessionFile, SessionView } from './protocol'
 
 /** これより古い更新のセッションは、claude が止まったものとして扱う。 */
 export const STALE_MS = 5 * 60_000
@@ -40,7 +40,7 @@ export function parseOpenChats(stdout: string): Set<string> {
 const isInside = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`)
 
 /** cwd を含むワークスペースのうち、一番内側のもの。 */
-export function innermostWorkspace(cwd: string, workspaces: readonly Workspace[]): Workspace | undefined {
+function innermostWorkspace(cwd: string, workspaces: readonly Workspace[]): Workspace | undefined {
   return workspaces.filter(w => isInside(cwd, w.path)).sort((a, b) => b.path.length - a.path.length)[0]
 }
 
@@ -65,9 +65,6 @@ export function dateTime(ms: number): string {
 
 /** パスの最後の `/` より後ろ。 */
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-
-/** 行き先が絶対パスの、計画書のリンクか。 */
-export const isPlan = (link: PanelLink) => link.kind === 'plan' || link.kind === 'planCandidate'
 
 /** カードの見出し。Orca のターミナル名、mod が書いた Chat のタブ名、「リポジトリ / ブランチ」の順に、取れたものを使う。 */
 function titleOf(file: SessionFile, context: FocusedContext, workspace: Workspace | undefined): string {
@@ -143,11 +140,6 @@ export function buildAnswer(
     .map(({ file, stopped }) => ({ ...file, title: titleOf(file, context, workspace), ...(stopped ? { stopped } : {}) }))
 
   return { ...base, sessions }
-}
-
-/** 計画書として開いてよいパスか。今出しているセッションのリンクにあるものだけを開く。 */
-export function isListedPlan(answer: PanelAnswer, path: string): boolean {
-  return answer.sessions.some(s => s.panel.links.some(l => isPlan(l) && l.target === path))
 }
 
 /** 使用率の色。70% で黄、90% で赤。 */

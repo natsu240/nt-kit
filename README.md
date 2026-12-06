@@ -66,7 +66,6 @@ Orca と Google Chrome（または Chromium）を入れてください。
 | キー | 役割 |
 |---|---|
 | `skipConfirm` | 工程ごとのセッション分離を省く |
-| `plan` | 計画の置き場（`location`: `issue` か `plans`） |
 | `worktree` | ワークツリーとブランチの作り方 |
 | `branchCleanup` | マージ後に消すブランチ |
 | `merge` | Approve を待たない admin マージ |
@@ -84,7 +83,6 @@ Orca と Google Chrome（または Chromium）を入れてください。
 ```json
 {
   "skipConfirm": { "sessionSplit": false },
-  "plan": { "location": "issue" },
   "worktree": {
     "enforce": true,
     "baseBranch": "main",

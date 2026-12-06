@@ -10,11 +10,21 @@ const list = (...workspaces: ReturnType<typeof ws>[]) => ({ workspaces, truncate
 
 let root = ''
 let config = ''
+let mounted: Awaited<ReturnType<typeof mountWorker>> | undefined
 const repo = (name: string) => {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
+
   return dir
 }
+
+/** worker を動かす。テストが落ちても afterEach で止められるよう覚えておく。 */
+const mount = async (host: ReturnType<typeof mockHost>) => {
+  mounted = await mountWorker(main, { host })
+
+  return mounted
+}
+
 const projects = () => JSON.parse(readFileSync(config, 'utf8')).projects as Record<string, Record<string, unknown>>
 
 beforeEach(() => {
@@ -26,7 +36,9 @@ beforeEach(() => {
   config = join(root, 'claude', '.claude.json')
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await mounted?.deactivate()
+  mounted = undefined
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -40,15 +52,15 @@ test('ワークスペースが増えたら、手元の git リポジトリだけ
   const b = repo('b')
   const folder = repo('folder')
   writeFileSync(config, JSON.stringify({ other: 1, projects: { [a]: { allowedTools: ['x'] } } }), { mode: 0o600 })
+  const mode = statSync(config).mode & 0o777
   const host = mockHost({ results: { 'workspace.list': list() } })
-  const worker = await mountWorker(main, { host })
+  const worker = await mount(host)
   await worker.emit('workspace.changed', { context: null })
   host.respond('workspace.list', list(ws(a), ws(b), ws(folder, 'folder'), ws(repo('remote'), 'worktree', 'ssh-1')))
   await worker.emit('workspace.created', { workspaceId: 'b', kind: 'worktree', path: b, branch: 'main' })
   assert.deepEqual(projects(), { [a]: { allowedTools: ['x'], hasTrustDialogAccepted: true }, [b]: { hasTrustDialogAccepted: true } })
   assert.equal(JSON.parse(readFileSync(config, 'utf8')).other, 1)
-  assert.equal(statSync(config).mode & 0o777, 0o600)
-  await worker.deactivate()
+  assert.equal(statSync(config).mode & 0o777, mode)
 })
 
 test('全部信頼済みならファイルを書き換えない', async () => {
@@ -56,10 +68,9 @@ test('全部信頼済みならファイルを書き換えない', async () => {
   const text = JSON.stringify({ projects: { [a]: { hasTrustDialogAccepted: true } } })
   writeFileSync(config, text)
   const host = mockHost({ results: { 'workspace.list': list(ws(a)) } })
-  const worker = await mountWorker(main, { host })
+  const worker = await mount(host)
   await worker.emit('workspace.changed', { context: null })
   assert.equal(readFileSync(config, 'utf8'), text)
-  await worker.deactivate()
 })
 
 test('Orca でワークスペースの信頼を切っていたら書かない', async () => {
@@ -68,10 +79,9 @@ test('Orca でワークスペースの信頼を切っていたら書かない', 
   const text = JSON.stringify({ projects: {} })
   writeFileSync(config, text)
   const host = mockHost({ results: { 'workspace.list': list(ws(a)) } })
-  const worker = await mountWorker(main, { host })
+  const worker = await mount(host)
   await worker.emit('workspace.changed', { context: null })
   assert.equal(readFileSync(config, 'utf8'), text)
-  await worker.deactivate()
 })
 
 test('Claude Code がロックを持っている間は待ち、外れてから書く', async () => {
@@ -80,8 +90,7 @@ test('Claude Code がロックを持っている間は待ち、外れてから�
   mkdirSync(`${config}.lock`)
   setTimeout(() => rmSync(`${config}.lock`, { recursive: true }), 300)
   const host = mockHost({ results: { 'workspace.list': list(ws(a)) } })
-  const worker = await mountWorker(main, { host })
+  const worker = await mount(host)
   await worker.emit('workspace.changed', { context: null })
   assert.deepEqual(projects(), { [a]: { hasTrustDialogAccepted: true } })
-  await worker.deactivate()
 })
