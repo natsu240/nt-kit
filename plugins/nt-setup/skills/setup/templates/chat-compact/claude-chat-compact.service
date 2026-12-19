@@ -3,7 +3,7 @@ Description=bot の長く続くチャットに /compact を送って会話を圧
 
 [Service]
 Type=oneshot
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.orca/cli/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/env node %h/.claude/scripts/chat-compact.ts
 StandardOutput=append:%h/.claude/scripts/chat-compact-stdout.log
 StandardError=append:%h/.claude/scripts/chat-compact-stderr.log

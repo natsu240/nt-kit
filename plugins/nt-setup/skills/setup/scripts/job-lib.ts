@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path'
 export const HOME = process.env.HOME ?? ''
 
 process.env.TZ = 'Asia/Tokyo'
-process.env.PATH = `${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}`
+// WSL では ~/.local/bin/orca が Windows 側の Orca に繋ぐため、Linux では WSL のランタイムに直接繋ぐ ~/.orca/cli/bin/orca を先に探させる。
+const ORCA_CLI_BIN = process.platform === 'linux' ? `${HOME}/.orca/cli/bin:` : ''
+process.env.PATH = `${ORCA_CLI_BIN}${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}`
 
 export const SCRIPTS_DIR = `${HOME}/.claude/scripts`
 /** setup の owner-notify ジョブが Orca の bot のチャットへ届ける、持ち主宛ての通知の置き場。 */

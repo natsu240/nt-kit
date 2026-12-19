@@ -169,6 +169,7 @@ test('Linux では systemd に登録する', () => {
   assert.ok(home.exists(unit('claude-otel-container-start.service')), 'otel は Linux で起動用の service を置く')
   run('install', 'chat-compact', 'BOT=monitor-bot')
   assert.ok(home.exists(unit('claude-chat-compact.service')) && home.exists(unit('claude-chat-compact.timer')), 'chat-compact は Linux で service と timer を置く')
+  assert.equal(count(home.read(unit('claude-chat-compact.service')), /^Environment=PATH=%h\/\.orca\/cli\/bin:%h\/\.local\/bin:/), 1, 'chat-compact の service は WSL のランタイムに繋ぐ orca を先に探す')
 
   const listed = (env: Record<string, string>) => lines(setup(home, ['list'], env).stdout).filter(l => l.startsWith('credential-drift-watch')).length
   assert.deepEqual([listed(linux), listed(DRY)], [0, 1], 'credential-drift-watch は Linux の一覧に出さず、macOS の一覧には出す')
@@ -326,6 +327,27 @@ esac`,
   assert.ok(line.includes('--trigger * 0-1,7-23 * * * --timezone Asia/Tokyo'), 'owner-notify は 2:00〜7:00 を除く1分おきに起きる')
   assert.ok(line.includes(`--precheck node ${home.scripts}/owner-notify.ts precheck`), 'owner-notify は積んだ通知があるときだけ起きる')
   assert.ok(line.includes('owner-notify.ts take') && line.includes('--results-to chat'), 'owner-notify は積んだ通知を bot のチャットに出す')
+})
+
+// WSL では ~/.local/bin/orca が Windows 側の Orca に繋がり、WSL の bot が見えない。偽の orca を2つ置き、~/.orca/cli/bin の側にだけ bot があることにする。
+test('Linux では ~/.orca/cli/bin の orca で登録する', () => {
+  const home = setupHome()
+  const orca = (bots: string) => `case "$1 $2" in
+  "bot list") echo '{"result":{"bots":[${bots}]}}' ;;
+  "automations list") echo '{"result":{"automations":[]}}' ;;
+  "automations create") shift 2; printf '%s\\n' "$*" >>"$HOME/created"; echo '{"ok":true}' ;;
+esac`
+  home.fake('orca', orca(''))
+  home.fake('launchctl', 'exit 0')
+  mkdirSync(home.at('.orca/cli/bin'), { recursive: true })
+  writeFileSync(home.at('.orca/cli/bin/orca'), `#!/bin/bash\n${orca('{"name":"notify"}')}\n`, { mode: 0o755 })
+  const install = (os: string) => setup(home, ['install', 'owner-notify', 'BOT=notify'], { NT_SETUP_EXTRA_ROOTS: '', NT_SETUP_OS: os, NT_SETUP_DRY_REGISTER: '' }).stdout
+
+  assert.equal(count(install('Darwin'), /^ask: Orca に bot notify が無く/), 1, 'macOS では ~/.orca/cli/bin を足さない')
+  assert.equal(home.read('created') ?? '', '', 'bot が見えなければ登録しない')
+  install('Linux')
+  assert.ok((home.read('created') ?? '').includes('--name owner-notify --bot notify'), 'Linux では ~/.orca/cli/bin の orca で bot を見つけて登録する')
+  assert.match(home.read('.claude/scripts/job-lib.ts') ?? '', /process\.platform === 'linux' \? `\$\{HOME\}\/\.orca\/cli\/bin:`/, 'ジョブの共通スクリプトも Linux では ~/.orca/cli/bin を先に探す')
 })
 
 test('値の記録が無くても plist が置いてあるジョブは引き取る', () => {
