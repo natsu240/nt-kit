@@ -908,7 +908,7 @@ describe('畳む前にワークツリーの中で取り残されたプロセス�
     on('fs.read', () => ({ deny: 'ENOENT' }))
     on('process.run', ($, e) => {
       const argv = e.argv[0] === 'env' ? e.argv.slice(e.argv.indexOf('orca')) : e.argv
-      if (argv[0] === 'sh' && (argv[2] ?? '').includes('lsof')) return ran(`900\n501\n---\n 4242     1   501 ${VITE}\n  900     1   501 sh\n---\n`)
+      if (argv[0] === 'sh' && (argv[2] ?? '').includes('lsof')) return ran(`900\n501\n---\n 4242     1  4242   501 ${VITE}\n  900     1   900   501 sh\n---\n`)
       if (argv[0] === 'ps') return ran(kills.length === 0 ? `4242 ${VITE}\n` : '')
       if (argv[0] === 'kill') {
         kills.push(argv.join(' '))

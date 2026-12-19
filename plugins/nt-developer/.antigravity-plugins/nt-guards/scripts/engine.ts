@@ -14,6 +14,8 @@ function run(argv: readonly string[], init: RunInit = {}): Promise<{ exitCode: n
     child.stderr.on('data', d => (stderr += d))
     child.on('error', reject)
     child.on('close', code => resolve({ exitCode: code ?? -1, stdout, stderr }))
+    // 標準入力を読まずに終わる子プロセスへの書き込みは EPIPE になる。結果は close で受け取る。
+    child.stdin.on('error', () => undefined)
     child.stdin.end(init.stdin ?? '')
   })
 }

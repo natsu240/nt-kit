@@ -3,10 +3,10 @@ import { pause, realPath, run } from './process'
 
 export type StoppedProcess = { pid: number; command: string }
 
-type Proc = { pid: number; ppid: number; uid: number; command: string }
+type Proc = { pid: number; ppid: number; pgid: number; uid: number; command: string }
 
 /** このスクリプトの PID・自分の uid・全プロセス・自分のプロセスの作業フォルダを `---` の行で区切って出す。 */
-export const SNAPSHOT_SCRIPT = 'echo "$$"; id -u; echo ---; ps -axww -o pid=,ppid=,uid=,command=; echo ---; lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null; true'
+export const SNAPSHOT_SCRIPT = 'echo "$$"; id -u; echo ---; ps -axww -o pid=,ppid=,pgid=,uid=,command=; echo ---; lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null; true'
 
 /** Orca の本体・端末・エージェントの会話のプロセス。この下のプロセスは Orca が端末・会話と一緒に始末する。 */
 const ORCA_PROCESS = /\/Orca\.app\/|\/orca\/daemon-host\//
@@ -19,14 +19,15 @@ const TERM_POLL_SECONDS = 0.5
  * ワークツリー（targets はその表記と実体のパス）の中で取り残されたプロセスの PID。snapshot は SNAPSHOT_SCRIPT の出力。
  *
  * 対象は、自分のプロセスのうち引数にワークツリーのパスを含むもの・作業フォルダがワークツリーの中にあるもの。呼び出し元の祖先とその子孫（呼び出し元の会話・このスクリプト）、Orca の下のプロセスは外す。
+ * 祖先に引き取られた親の抜けたプロセス（Linux の subreaper の下で、プロセスグループの長が自分の祖先に居ないもの）とその子孫は外さない。
  */
 export function strayPids(snapshot: string, targets: readonly string[]): number[] {
   const [head = '', table = '', cwdList = ''] = snapshot.split(/^---$/m)
   const [self = NaN, uid = NaN] = head.trim().split('\n').map(Number)
   const procs = new Map<number, Proc>()
   for (const line of table.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line)
-    if (m) procs.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), uid: Number(m[3]), command: m[4] ?? '' })
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line)
+    if (m) procs.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), command: m[5] ?? '' })
   }
 
   const cwds = new Map<number, string>()
@@ -43,13 +44,23 @@ export function strayPids(snapshot: string, targets: readonly string[]): number[
     return out
   }
   const protectedPids = new Set(chain(self).map(p => p.pid))
+  const adopted = (p: Proc) => !protectedPids.has(p.pid) && protectedPids.has(p.ppid) && !chain(p.pid).some(a => a.pid === p.pgid)
+  const isProtected = (p: Proc) => {
+    for (const a of chain(p.pid)) {
+      if (protectedPids.has(a.pid) || ORCA_PROCESS.test(a.command)) return true
+      if (adopted(a)) return false
+    }
+
+    return false
+  }
+
   const inside = (path: string) => targets.some(t => path === t || path.startsWith(`${t}/`))
   const mentions = (command: string) => targets.some(t => new RegExp(`${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[/\\s'"])`).test(command))
 
   return [...procs.values()]
     .filter(p => p.uid === uid && p.pid > 1)
     .filter(p => inside(cwds.get(p.pid) ?? '') || mentions(p.command))
-    .filter(p => !chain(p.pid).some(a => protectedPids.has(a.pid) || ORCA_PROCESS.test(a.command)))
+    .filter(p => !isProtected(p))
     .map(p => p.pid)
 }
 
