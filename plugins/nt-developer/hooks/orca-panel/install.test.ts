@@ -8,7 +8,7 @@ const EXE = '/mnt/c/Users/u/AppData/Local/Programs/orca/resources/bin/orca.exe'
 const UNC = '\\\\wsl.localhost\\Ubuntu\\home\\u\\.claude\\nt-developer\\orca\\sessions-panel'
 
 /** 試験ではプラグインをリポジトリの plugins/ から読むので、その親を Claude Code の設定フォルダに見立て、インストールした版として扱わせる。 */
-const CONFIG_DIR = import.meta.dir.replace(/\/plugins\/nt-developer\/hooks\/orca-panel$/, '')
+const CONFIG_DIR = (import.meta as unknown as { dir: string }).dir.replace(/\/plugins\/nt-developer\/hooks\/orca-panel$/, '')
 
 const RELOAD = 'orca plugin dev reload /home/u/.claude/nt-developer/orca/sessions-panel --json'
 

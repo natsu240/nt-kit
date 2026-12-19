@@ -777,10 +777,10 @@ describe('fetch・pull の後のブランチの掃除', () => {
     })
     on('tool.run', () => bash('') as never)
     await runBash($, 'cd /wt2; git fetch origin')
-    const ran = roots.length
+    const before = roots.length
     await clock.advance(0)
     await clock.settle()
-    const pruned = roots.slice(ran)
+    const pruned = roots.slice(before)
     expect(pruned.length).toBeGreaterThan(0)
     expect(pruned.every(root => root === '/wt2')).toBe(true)
   })
@@ -883,7 +883,7 @@ describe('デプロイ監視', () => {
     const views = ['in_progress ', 'in_progress ', 'completed failure']
     on('process.run', ($, e) => {
       const args = e.argv.join(' ')
-      if (args.includes('--show-toplevel')) return ran(`${world.toplevel ?? '/wt'}\n`)
+      if (args.includes('--show-toplevel')) return ran('/wt\n')
       if (args.startsWith('gh pr view')) return ran('abc\n')
       if (args.startsWith('gh run list')) return ran('99\n')
       if (args.startsWith('gh run view')) return ran(views.shift() ?? '')

@@ -145,7 +145,7 @@ describe('otel_query', () => {
 
     for (const key of ['window', 'timeline'] as const) {
       // 末尾には読み方の注記が付くので、Antigravity の節の手前までを比べる
-      const claudePart = mixed[key].split('\n\nAntigravity（Gemini）')[0]
+      const claudePart = mixed[key].split('\n\nAntigravity（Gemini）')[0] ?? ''
       expect(claudePart.length).toBeGreaterThan(0)
       expect(claudeOnly[key].startsWith(`${claudePart}\n\n`)).toBe(true)
       expect(claudeOnly[key]).not.toContain('Antigravity')

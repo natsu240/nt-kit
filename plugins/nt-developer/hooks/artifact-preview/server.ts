@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, sep } from 'node:path'

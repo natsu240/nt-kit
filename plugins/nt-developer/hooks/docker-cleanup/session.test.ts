@@ -27,7 +27,7 @@ function sessionEngine(on: On, files: Map<string, string>, existing: string[] = 
     if (argv.includes('ls')) return ran(JSON.stringify(existing.map(Name => ({ Name }))))
     if (argv.includes('config')) {
       const p = argv.indexOf('-p')
-      const dir = argv[argv.indexOf('--project-directory') + 1] ?? e.cwd ?? ''
+      const dir = argv[argv.indexOf('--project-directory') + 1] ?? e.init?.cwd ?? ''
       return ran(JSON.stringify({ name: p > 0 ? argv[p + 1] : dir.split('/').pop() }))
     }
     return ran('')
