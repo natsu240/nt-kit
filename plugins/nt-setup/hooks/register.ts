@@ -1,6 +1,7 @@
 import type { Register } from 'claude-code'
 import { closeAfterTurn, countPrompt, keepOpen } from './automations-close/close'
 import { register as guardAutomations } from './automations-close/guard'
+import { register as guardBotMemory } from './bot-memory/guard'
 import { register as guardBotSoul } from './bot-soul/guard'
 import { register as checkupGaps, startCheckupGaps } from './checkup-gaps/register'
 import { sync, takeNotices } from './copy-sync/sync'
@@ -11,6 +12,7 @@ import { register as techNewsSent, startTechNewsSent } from './tech-news/sent'
 export const register: Register = (on, options) => {
   checkupGaps(on, options)
   guardBotSoul(on, options)
+  guardBotMemory(on, options)
   guardAutomations(on, options)
   techNewsSent(on, options)
 

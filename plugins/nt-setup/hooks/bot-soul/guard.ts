@@ -19,7 +19,7 @@ function denial(folder: string, pluginRoot: string): string {
     `🚫 Orca の bot の SOUL.md を直接書き換えるな。正本は nt-kit の bot の定義（plugins/ の下の bots/${folder}/SOUL.md）で、マージ後の次のセッションの開始時に nt-setup の sync が bot へ書き戻す。`,
     '   bot のチャットで動いているなら、nt-kit で worker を起こし、正本の SOUL.md を直す PR を作らせろ。それ以外なら nt-kit のワークツリーで正本を直して PR にしろ。',
     `   bot の SOUL.md を正本の中身に戻したいだけなら、\`node ${pluginRoot}/skills/setup/scripts/setup.ts reset-soul ${folder}\` を実行しろ。`,
-    '   MEMORY.md・memory/ は止めていないので、記憶はそのまま書け。',
+    '   MEMORY.md・memory/ はこの hook では止めていない。書いてよいかは bot の SOUL.md に従え。',
   ].join('\n')
 }
 

@@ -46,6 +46,8 @@ export type Bot = {
   linkedUnchecked?: string[]
   /** bot 専用の道具。src は URL かコマンド。 */
   tools?: { name: string; src: string }[]
+  /** false なら bot-memory の hook が bot の MEMORY.md・memory/ への書き込みを止める。 */
+  memory?: boolean
 }
 
 export type OrcaJob = {
