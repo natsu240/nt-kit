@@ -17,7 +17,7 @@ export function ran(stdout = '', exitCode = 0, stderr = ''): { value: ProcessRun
 /** セッションの開始・コマンドとツールの登録・toast・窓口の author にエンジンの代わりに答え、出した toast の文を返す。 */
 export function stubEngine(on: On): string[] {
   const toasts: string[] = []
-  on('nkDeveloper.author', ($, e) => ({ value: { mergeable: e.login.toLowerCase() === DELEGATED_AUTHOR, note: '' } }))
+  on('nkDeveloper.author', ($, e) => ({ value: { mergeable: e.login.toLowerCase() === DELEGATED_AUTHOR } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
@@ -97,6 +97,14 @@ export function stubRepo(on: On, opts: { config?: unknown; refs?: string[]; base
 
     return (opts.refs ?? []).some(r => ref === `refs/heads/${r}` || ref === `refs/remotes/origin/${r}`) ? ran() : ran('', 1)
   })
+}
+
+/** テストの実行環境にはあるが、hook の型の lib には無い。 */
+declare function setTimeout(callback: () => void, ms: number): unknown
+
+/** done が真になるか、10ms 間隔で limit 回待つまで返らない。後ろで走る hook の処理を待つのに使う。 */
+export async function until(done: () => boolean, limit = 200): Promise<void> {
+  for (let i = 0; i < limit && !done(); i++) await new Promise<void>(resolve => setTimeout(resolve, 10))
 }
 
 /** mod が `$.state` に書いた値を、キーごとに最後に書いた値で返す。テストの `$` には state が無いので、書き込みを途中で拾う。 */

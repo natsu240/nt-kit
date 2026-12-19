@@ -6,6 +6,9 @@ import { formatReport, isLengthComplaint, weekStart, type WeekRow } from './repl
 import { keywordFields, useKeywordFields } from './es'
 import { accumulateIncrease, agentRowName, describeTypes, matchAttributeName, matchByTime, windowUsed } from './reports'
 
+/** claude-rate-limits の検索が Antigravity の記録に絞ったものか。 */
+const isAntigravity = (body: Record<string, unknown>) => JSON.stringify(body.query ?? {}).includes('"should":[{"term":{"service":"antigravity"}}')
+
 const response = (status: number, text = '') => ({ value: { status, ok: status < 300, headers: {}, text } })
 
 describe('withNote', () => {
@@ -16,7 +19,7 @@ describe('withNote', () => {
 })
 
 describe('otel_query', () => {
-  test('同梱の .json を期間付きで検索し、otel-analysis の起動前のメインのループでは止める', async ($, on) => {
+  test('同梱の .json を期間付きで検索する', async ($, on) => {
     stubEngine(on)
     mock.clock(on)
     on('fs.read', ($, e) => (e.path.endsWith('/skills/otel-analysis/scripts/cost_by_model.json') ? { value: '{"size":0,"query":{"term":{"event_name":"api_request"}}}' } : { deny: 'ENOENT' }))
@@ -30,8 +33,6 @@ describe('otel_query', () => {
     on('tool.call', () => ({ result: '' }) as never)
     const call = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__nt-developer__otel_query', ...input } as never)
 
-    expect((await call({ name: 'cost_by_model.json' })).deny).toContain('otel-analysis skill')
-    await $.tool.call({ tool: 'Skill', skill: 'otel-analysis' })
     expect((await call({ name: 'cost_by_model.json', from: '2026-08-01T00:00:00+09:00' })).result).toContain('"ok": 1')
     expect(requests[0]?.url).toBe('http://localhost:9200/logs-generic.otel-default/_search')
     expect(requests[0]?.body).toEqual({
@@ -77,6 +78,83 @@ describe('otel_query', () => {
 
     hasDenialIndex = false
     expect(await call()).toContain('インデックスがまだ無い')
+  })
+
+  test('使用率と突き合わせる消費は api_request で集計する', async ($, on) => {
+    stubEngine(on)
+    mock.clock(on)
+    const logQueries: unknown[] = []
+    on('http.fetch', ($, e) => {
+      const body = JSON.parse((e.init?.body as string | undefined) ?? '{}') as Record<string, unknown>
+      if (e.url.endsWith('/logs-generic.otel-default/_search')) {
+        logQueries.push(body.query)
+        return response(200, JSON.stringify({ aggregations: { by_model: { buckets: [] }, by_hour: { buckets: [] } } }))
+      }
+
+      if (e.url.endsWith('/claude-rate-limits/_search')) {
+        if (isAntigravity(body)) return response(200, JSON.stringify({ hits: { hits: [] }, aggregations: { windows: { buckets: [] } } }))
+        const now = Date.parse('2026-11-06T00:00:00Z')
+        return response(200, JSON.stringify({
+          hits: { hits: [{ _source: { '@timestamp': '2026-11-05T00:00:00Z', seven_day: { used_percentage: 10 } } }, { _source: { '@timestamp': '2026-11-05T01:00:00Z', seven_day: { used_percentage: 12 } } }] },
+          aggregations: { windows: { buckets: [{ key: now, doc_count: 2, max_used: { value: 12 }, min_used: { value: 10 }, first_seen: { value: now }, last_seen: { value: now } }] }, at: { value: null }, before: { max: { value: null } } },
+        }))
+      }
+
+      return response(200)
+    })
+
+    on('tool.call', () => ({ result: '' }) as never)
+    await $.tool.call({ tool: 'Skill', skill: 'otel-analysis' })
+    await $.tool.call({ tool: 'mcp__nt-developer__otel_query', name: 'rate_limit_window_cost' } as never)
+    await $.tool.call({ tool: 'mcp__nt-developer__otel_query', name: 'rate_limit_timeline' } as never)
+
+    expect(logQueries).toHaveLength(2)
+    for (const query of logQueries) expect(JSON.stringify(query)).toContain('{"term":{"event_name":"api_request"}}')
+  })
+
+  test('利用枠の集計は Claude Code の記録だけで今と同じ数字を出し、Antigravity の記録は別の節にトークン消費と並べる', async ($, on) => {
+    stubEngine(on)
+    mock.clock(on, { now: Date.parse('2026-11-06T00:00:00Z') })
+    const now = Date.parse('2026-11-06T00:00:00Z')
+    const claudeHits = [{ _source: { '@timestamp': '2026-11-05T00:00:00Z', seven_day: { used_percentage: 10 }, five_hour: { used_percentage: 1 } } }, { _source: { '@timestamp': '2026-11-05T01:00:00Z', seven_day: { used_percentage: 12 }, five_hour: { used_percentage: 3 } } }]
+    const agyHits = [{ _source: { '@timestamp': '2026-11-05T00:00:00Z', seven_day: { used_percentage: 40 }, five_hour: { used_percentage: 5 }, project: 'bot' } }, { _source: { '@timestamp': '2026-11-05T02:00:00Z', seven_day: { used_percentage: 47 }, five_hour: { used_percentage: 9 }, project: 'bot' } }]
+    const windowOf = (max: number, min: number) => ({ windows: { buckets: [{ key: now, doc_count: 2, max_used: { value: max }, min_used: { value: min }, first_seen: { value: now }, last_seen: { value: now } }] }, at: { value: null }, before: { max: { value: null } } })
+    const tokens = { input: { value: 1200 }, output: { value: 30 }, cache_read: { value: 5000 } }
+    let withAntigravity = true
+    on('http.fetch', ($, e) => {
+      const body = JSON.parse((e.init?.body as string | undefined) ?? '{}') as Record<string, unknown>
+      if (e.url.endsWith('/logs-generic.otel-default/_search')) {
+        if (JSON.stringify(body.query).includes('"antigravity"') && !JSON.stringify(body.query).includes('must_not')) {
+          return response(200, JSON.stringify({ aggregations: { ...tokens, by_model: { buckets: [{ key: 'gemini-x', ...tokens }] }, by_hour: { buckets: [{ key_as_string: '2026-11-05 11:00', ...tokens }] } } }))
+        }
+        return response(200, JSON.stringify({ aggregations: { by_model: { buckets: [{ key: 'claude-opus', cost: { value: 3 } }] }, by_hour: { buckets: [{ key_as_string: '2026-11-05 10:00', cost: { value: 3 }, by_source: { buckets: [] } }] } } }))
+      }
+      if (e.url.endsWith('/claude-rate-limits/_search')) {
+        if (isAntigravity(body)) return response(200, JSON.stringify(withAntigravity ? { hits: { hits: agyHits }, aggregations: windowOf(47, 40) } : { hits: { hits: [] }, aggregations: { windows: { buckets: [] } } }))
+        return response(200, JSON.stringify({ hits: { hits: claudeHits }, aggregations: windowOf(12, 10) }))
+      }
+      return response(200)
+    })
+
+    on('tool.call', () => ({ result: '' }) as never)
+    await $.tool.call({ tool: 'Skill', skill: 'otel-analysis' })
+    const run = async (name: string) => (await $.tool.call({ tool: 'mcp__nt-developer__otel_query', name } as never)).result as string
+    const mixed = { window: await run('rate_limit_window_cost'), timeline: await run('rate_limit_timeline') }
+    withAntigravity = false
+    const claudeOnly = { window: await run('rate_limit_window_cost'), timeline: await run('rate_limit_timeline') }
+
+    for (const key of ['window', 'timeline'] as const) {
+      // 末尾には読み方の注記が付くので、Antigravity の節の手前までを比べる
+      const claudePart = mixed[key].split('\n\nAntigravity（Gemini）')[0]
+      expect(claudePart.length).toBeGreaterThan(0)
+      expect(claudeOnly[key].startsWith(`${claudePart}\n\n`)).toBe(true)
+      expect(claudeOnly[key]).not.toContain('Antigravity')
+      expect(mixed[key]).toContain('Antigravity（Gemini）')
+      expect(mixed[key]).toContain('入力 1,200 / 出力 30 / キャッシュ読み 5,000')
+    }
+    expect(claudeOnly.window).toContain('観測できた使用率      10.0% 〜 12.0%')
+    expect(mixed.window).toContain('観測できた使用率      40.0% 〜 47.0%')
+    expect(mixed.timeline).toContain('[bot]')
   })
 
   test('body の text 型の属性を .keyword へ読み替え、シャードの一部が失敗したら理由を添えて失敗にする', async ($, on) => {
@@ -237,7 +315,7 @@ describe('reply_length_weekly', () => {
     expect(isLengthComplaint('disableの色が薄すぎてみにくい')).toBe(false)
     expect(isLengthComplaint('改行とかしてくれないと詰まって見にくい')).toBe(false)
     expect(isLengthComplaint('業務にいらない情報だし')).toBe(false)
-    expect(isLengthComplaint('The nt-developer plugin sent a message: # deep-review の結果（長すぎる行）')).toBe(false)
+    expect(isLengthComplaint('The nt-developer plugin sent a message: # guard-bash の結果（長すぎる行）')).toBe(false)
     expect(isLengthComplaint('長すぎない？始めてから何分経過してんだよ')).toBe(false)
     expect(isLengthComplaint('<pasted_content id="a">\n長文のレポート\n</pasted_content id="a">\nこれでいい？')).toBe(false)
     expect(isLengthComplaint('> 長すぎる応答が残る\n\nどうやって？')).toBe(false)
@@ -254,7 +332,7 @@ describe('otel_search / session_read', () => {
   const hit = (ts: string, source: Record<string, unknown>, highlight?: Record<string, string[]>) => ({ _source: { '@timestamp': `${Date.parse(ts)}.0`, ...source }, ...(highlight ? { highlight } : {}) })
   const bodyWith = (message: string) => JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: `The user sent a new message while you were working:\n${message}\n\nThis is how Claude Code surfaces it` }] }] })
 
-  test('otel_search は3種類をまとめて検索して1件1行で返し、otel-analysis の起動前のメインのループでは止める', async ($, on) => {
+  test('otel_search は3種類をまとめて検索して1件1行で返す', async ($, on) => {
     stubEngine(on)
     mock.clock(on)
     const bodies: Record<string, unknown>[] = []
@@ -268,12 +346,10 @@ describe('otel_search / session_read', () => {
     on('tool.call', () => ({ result: '' }) as never)
     const call = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__nt-developer__otel_search', ...input } as never)
 
-    expect((await call({ query: '上限' })).deny).toContain('otel-analysis skill')
-    expect((await call({ query: '上限', agentId: 'a1' })).result).toContain('2026-10-19 11:15 | s1 | repo | Ask の答え | Grafana の【上限】 → 付ける')
+    expect((await call({ query: '上限' })).result).toContain('2026-10-19 11:15 | s1 | repo | Ask の答え | Grafana の【上限】 → 付ける')
     expect(JSON.stringify(bodies[0])).toContain('user_prompt')
     expect(JSON.stringify(bodies[0])).toContain('AskUserQuestion')
 
-    await $.tool.call({ tool: 'Skill', skill: 'otel-analysis' })
     await call({ query: '上限', target: 'prompt', project: 'repo', size: 5 })
     expect(JSON.stringify(bodies[1])).not.toContain('AskUserQuestion')
     expect(JSON.stringify(bodies[1])).toContain('"resource.attributes.project.keyword":"repo"')

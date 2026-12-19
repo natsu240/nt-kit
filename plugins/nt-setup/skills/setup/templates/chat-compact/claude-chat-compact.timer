@@ -1,0 +1,9 @@
+[Unit]
+Description=チャットの圧縮を10分ごとに動かす
+
+[Timer]
+OnActiveSec=0
+OnUnitActiveSec=600s
+
+[Install]
+WantedBy=timers.target

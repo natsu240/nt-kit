@@ -1,5 +1,5 @@
 import type { EngineInterface, McpToolResult } from 'claude-code'
-import { throwIfCancelled } from '../deep-review/agents'
+import { throwIfCancelled } from './agents'
 import { pause } from './process'
 
 export type McpRequest = { servers: readonly string[]; tool: string; args: Record<string, unknown> }

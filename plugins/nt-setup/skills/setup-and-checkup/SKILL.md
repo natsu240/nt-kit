@@ -4,10 +4,10 @@ description: Claude Code の環境セットアップ・設定チェックをす�
 effort: low
 ---
 
-最初に `mcp__nt-setup__checkup_gaps` を呼べ。`NT_KIT_REPO` は返った `repo`、空ならこの SKILL.md のリポジトリだ。nt-kit の中身は毎回そこから集めろ。`nt-developer:explorer` が無ければ `subagent_type` を省いて同じテーマ・報告項目で調べさせ、他の無い道具を使う調査は飛ばせ。GitHub のリンクから読んでいるなら、`references/` は `gh api` の contents で読め。
+最初に `mcp__nt-setup__checkup_gaps` を呼べ。`NT_KIT_REPO` は返った `repo`、空ならこの SKILL.md のリポジトリだ。nt-kit の中身は毎回そこから集めろ。無い道具を使う調査は飛ばせ。GitHub のリンクから読んでいるなら、`references/` は `gh api` の contents で読め。
 
 - `authorMode` が false ならプラグインを勧めず、中の仕組みを報告するだけにしろ
-- `${CLAUDE_SKILL_DIR}/references/survey.md` の文面で同意を取り、同じファイルの手順で並列に調べろ
+- `${CLAUDE_SKILL_DIR}/references/survey.md` の文面で同意を取り、同じファイルの範囲を調べろ
 - `cloneDirCandidates` があるときだけ clone 先を聞け。`recentCommits.total` が0なら専門用語に1行の説明を付けろ
 - 結果を `references/categories.md` の条件と照らし、未導入のものを挙げろ。壊れているものは修復として出せ
 - 公式 plugin で済むものを作り直させるな。頼まれていないコストの指摘・組織の repo の設定を変える提案を出すな

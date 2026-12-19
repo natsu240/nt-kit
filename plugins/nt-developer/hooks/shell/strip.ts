@@ -151,21 +151,3 @@ export function stripQuoted(command: string, keep = false): string {
   }
   return out
 }
-
-/** サブシェル `( … )`・コマンド置換 `$( … )` の中を落とす。中の `cd` 等は呼び出し元へ持ち越されない。 */
-export function outsideSubshells(stripped: string): string {
-  let depth = 0
-  let out = ''
-  for (const c of stripped) {
-    if (c === '(') {
-      depth++
-      continue
-    }
-    if (c === ')' && depth > 0) {
-      depth--
-      continue
-    }
-    if (depth === 0) out += c
-  }
-  return out
-}

@@ -27,8 +27,12 @@ function stubSession(on: On): void {
   on('session.cwd', () => ({ value: '/w/repo' }))
   on('process.run', () => ran('', 1))
   on('fs.read', () => ({ value: '{"index_patterns":["claude-hook-denials*"]}' }))
+  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
   on('tool.call', () => ({ result: 'ran' }) as never)
 }
+
+/** ~/.claude/projects/ の下の、拒否の理由が200文字を超える長さのパス。 */
+const PROJECTS_PATH = `/home/u/.claude/projects/${'x'.repeat(200)}.md`
 
 describe('mod の拒否の記録', () => {
   test('guard が止めた呼び出しを mod 名と理由の先頭200文字つきで記録し、通した呼び出しは記録しない', async ($, on) => {
@@ -36,16 +40,16 @@ describe('mod の拒否の記録', () => {
     stubSession(on)
     const sent = stubEs(on)
 
-    const reason = (await $.tool.call({ tool: 'ScheduleWakeup', agentId: 'a1' } as never)).deny ?? ''
-    expect((await $.tool.call({ tool: 'ScheduleWakeup', stop: true } as never)).result).toBe('ran')
+    const reason = (await $.tool.call({ tool: 'Write', file_path: PROJECTS_PATH, content: 'x', agentId: 'a1' } as never)).deny ?? ''
+    expect((await $.tool.call({ tool: 'Read', file_path: '/w/repo/a.ts' } as never)).result).toBe('ran')
     await clock.advance(1000)
 
     expect(sent.templates).toEqual(['GET', 'PUT'])
     expect(sent.docs).toHaveLength(1)
     expect(sent.docs[0]).toMatchObject({
       '@timestamp': '2026-10-22T05:00:00.000Z',
-      mod: 'guard-schedule-wakeup',
-      tool: 'ScheduleWakeup',
+      mod: 'guard-write',
+      tool: 'Write',
       session_id: 's1',
       agent_id: 'a1',
       project: 'repo',
@@ -59,9 +63,9 @@ describe('mod の拒否の記録', () => {
     stubSession(on)
     on('http.fetch', () => ({ deny: 'refused' }))
 
-    const result = await $.tool.call({ tool: 'ScheduleWakeup' } as never)
+    const result = await $.tool.call({ tool: 'Write', file_path: PROJECTS_PATH, content: 'x' } as never)
     await clock.advance(1000)
 
-    expect(result.deny).toContain('ScheduleWakeup')
+    expect(result.deny).toContain('projects')
   })
 })

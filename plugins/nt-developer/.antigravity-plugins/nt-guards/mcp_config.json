@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "google-workspace": {
+      "command": "uvx",
+      "args": [
+        "workspace-mcp==2.7.1",
+        "--tools",
+        "gmail",
+        "drive",
+        "calendar",
+        "docs",
+        "sheets",
+        "chat",
+        "forms",
+        "slides",
+        "tasks",
+        "contacts",
+        "appscript"
+      ]
+    },
+    "doc-search": {
+      "command": "node",
+      "args": [
+        "./scripts/doc-search-mcp.ts"
+      ]
+    }
+  }
+}

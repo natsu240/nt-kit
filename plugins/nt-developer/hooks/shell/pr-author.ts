@@ -48,7 +48,7 @@ async function renovateRefusal($: EngineInterface, cwd: string, target: PrTarget
   const mine = (view.latestReviews ?? []).find(review => review.author?.login?.toLowerCase() === me.toLowerCase())
   if (mine?.state === 'APPROVED') return undefined
 
-  return `${prLabel(target)} は Renovate の PR だが、自分（${me}）が Approve していない。本文の注意書きを読んで Approve してからマージしろ`
+  return `${prLabel(target)} は Renovate の PR だが、自分（${me}）が Approve していない。PR の本文の注意書きを読んで Approve してからマージしろ`
 }
 
 export type ReviewView = {

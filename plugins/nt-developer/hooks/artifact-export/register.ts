@@ -2,9 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { findChrome } from '../browser/chrome'
 import { closeTab, openTab, tabsOf } from '../browser/tabs'
 import { run } from '../shell/process'
-import { skillGateDenial } from '../shell/skill-gate'
 import { buildStandaloneSvg, collectSvgCandidates, findElements } from './svg'
-import { denied } from '../otel/denials'
 
 const EXPORT_TOOL = 'mcp__nt-developer__artifact_export'
 const VERIFY_TOOL = 'mcp__nt-developer__artifact_verify'
@@ -131,8 +129,6 @@ async function verifyPage($: EngineInterface, page: string): Promise<string> {
 
 export const register: Register = on => {
   on('tool.call', { tool: /^mcp__nt-developer__artifact_(export|verify)$/ }, async ($, e) => {
-    const gate = await skillGateDenial($, e.agentId, 'artifact', e.tool)
-    if (gate !== undefined) return denied($, e, 'artifact-export', gate)
     if (e.tool === VERIFY_TOOL) return { result: await verify($, e.agentId, e as { html?: string; page?: string }) }
     return { result: await exportFigure($, e as unknown as ExportInput) }
   })

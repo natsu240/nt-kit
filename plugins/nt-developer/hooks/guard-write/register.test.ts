@@ -1,31 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { stubEngine } from '../testing'
 import { rewriteNumberRefs } from './number-ref'
-import { backupCommandDenial, backupFileDenial, isHarnessMarkdown, projectsCommandDenial, projectsWriteDenial, tempFileDenial } from './rules'
+import { isHarnessMarkdown, projectsCommandDenial, projectsWriteDenial } from './rules'
 
 const HOME = '/home/u'
-
-describe('一時的な名前のファイル', () => {
-  test('一時的な名前を止める', () => {
-    for (const path of ['/r/tmp-x.sh', '/r/test_foo.ts', '/r/scratch.md', '/r/_notes.md', '/r/debug-log.txt']) {
-      expect([path, tempFileDenial(path) !== undefined]).toEqual([path, true])
-    }
-  })
-
-  test('テストの置き場・言語が名前を決めるファイル・普通の名前は止めない', () => {
-    for (const path of ['/r/tests/tmp-x.sh', '/r/spec/fixtures/sample.json', '/r/pkg/__init__.py', '/r/test_foo.py', '/r/pages/_app.tsx', '/r/css/_vars.scss', '/r/src/latest.ts']) {
-      expect([path, tempFileDenial(path)]).toEqual([path, undefined])
-    }
-  })
-
-  test('Write ツールで止める', async ($, on) => {
-    stubEngine(on)
-    on('env.get', () => ({ value: HOME }))
-    on('tool.call', () => ({ result: {} }) as never)
-    const result = await $.tool.call({ tool: 'Write', file_path: '/r/tmp-x.sh', content: 'x' })
-    expect(result.deny).toContain('一時的')
-  })
-})
 
 describe('~/.claude/projects/ への書き込み', () => {
   test('配下のパスを止める', () => {
@@ -58,40 +36,6 @@ describe('~/.claude/projects/ への書き込み', () => {
     on('tool.call', () => ({ result: {} }) as never)
     const result = await $.tool.call({ tool: 'Edit', file_path: `${HOME}/.claude/projects/x/a.md`, old_string: 'a', new_string: 'b' })
     expect(result.deny).toContain('projects')
-  })
-})
-
-describe('バックアップファイル', () => {
-  test('バックアップの名前を止める', () => {
-    for (const path of ['/r/a.php.bak', '/r/a.bak.20261019', '/r/config.backup', '/r/a.ts.orig', '/r/notes.md~']) {
-      expect([path, backupFileDenial(path) !== undefined]).toEqual([path, true])
-    }
-  })
-
-  test('似ているだけの名前は止めない', () => {
-    for (const path of ['/r/bakery.ts', '/r/backup-policy.md', '/r/origin.ts', '/r/orig/a.ts', '/r/src/Backup.php']) {
-      expect([path, backupFileDenial(path)]).toEqual([path, undefined])
-    }
-  })
-
-  test('Bash で作るものを止める', () => {
-    for (const command of ['cp a.php a.php.bak', 'mv config.json config.json.orig', 'sed -i.bak s/a/b/ f.txt', 'cat a > a.bak', 'git add . && cp -r src src.backup']) {
-      expect([command, backupCommandDenial(command) !== undefined]).toEqual([command, true])
-    }
-  })
-
-  test('Bash の普通の操作は止めない', () => {
-    for (const command of ['cp a.php b.php', 'mv a.bak.php.txt.d/ x', 'sed -i s/a/b/ f.txt', "sed -i '' s/a/b/ f.txt", 'cp a ~', 'ls *.bak', 'rm a.bak', 'cat a.bak > b.txt']) {
-      expect([command, backupCommandDenial(command)]).toEqual([command, undefined])
-    }
-  })
-
-  test('Write ツールで止める', async ($, on) => {
-    stubEngine(on)
-    on('env.get', () => ({ value: HOME }))
-    on('tool.call', () => ({ result: {} }) as never)
-    const result = await $.tool.call({ tool: 'Write', file_path: '/r/a.php.bak', content: 'x' })
-    expect(result.deny).toContain('バックアップ')
   })
 })
 
@@ -137,7 +81,6 @@ describe('番号による参照', () => {
       written.push(String((e as { content?: unknown }).content))
       return { result: {} } as never
     })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     await $.tool.call({ tool: 'Write', file_path: '/tmp/a.md', content: `${DOC}\n手順1の後に進め\n` })
     expect(written.at(-1)).toContain('「準備する」の後に進め')
     expect((await $.tool.call({ tool: 'Write', file_path: '/tmp/b.md', content: '手順9の後に進め\n' })).deny).toContain('手順9')

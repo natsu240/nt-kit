@@ -1,12 +1,12 @@
 import type { Register } from 'claude-code'
 import type { FoundDoc, NkDeveloper } from '../types'
 import { assertParsed, makeDoc } from './doc-search/rules'
-import { ReviewCancelled } from './deep-review/agents'
 import { mcpTextOf, searchGeneric } from './doc-search/run'
 import { isAttended, toast } from './shell/chat-ui'
-import { notifyBot } from './shell/notify-bot'
+import { notifyBot, recordFailure } from './shell/notify-bot'
 import { announceFixes } from './shell/fixes'
 import { failedGuard } from './shell/guard'
+import { AgentCancelled } from './shell/agents'
 import { addPeriods, BULLET, codeBlockLines } from './shell/period'
 import { denied } from './otel/denials'
 
@@ -21,10 +21,7 @@ function checkedDocs(text: string, docs: FoundDoc[], limit: number): { docs: Fou
 /** 窓口の既定の答え。$ を使う処理は、このプラグインが各イベントに付けた hook が答える。 */
 const nkDeveloper: NkDeveloper = {
   search: async () => [],
-  specs: async () => ({ files: [], searchOnly: [], failures: [], skipped: [] }),
-  secondReview: async () => null,
-  author: async () => ({ mergeable: false, note: '' }),
-  skillState: async () => [],
+  author: async () => ({ mergeable: false }),
   doc: async e => makeDoc(e.source, e.open, e.title, e.url, e.snippet),
   mcpText: async () => ({ text: '', failure: 'nt-developer が答えなかった' }),
   checkParsed: async e => checkedDocs(e.text, e.docs, e.limit),
@@ -36,6 +33,7 @@ const nkDeveloper: NkDeveloper = {
   toast: async () => undefined,
   attended: async e => e.isInteractive,
   notifyOwner: async () => 'nt-developer が答えなかった',
+  recordFailure: async () => 'nt-developer が答えなかった',
 }
 
 export const register: Register = on => {
@@ -50,7 +48,7 @@ export const register: Register = on => {
     if (added.deny !== undefined) return added
 
     const generic = await searchGeneric($, e, next.signal).catch(error => {
-      if (error instanceof ReviewCancelled) return []
+      if (error instanceof AgentCancelled) return []
       throw error
     })
 
@@ -62,6 +60,7 @@ export const register: Register = on => {
   on('nkDeveloper.announceFixes', async ($, e) => ({ value: announceFixes($, e.service, e.fixes) }))
   on('nkDeveloper.attended', async ($, e) => ({ value: await isAttended($, e.isInteractive) }))
   on('nkDeveloper.notifyOwner', async ($, e) => ({ value: await notifyBot($, e.subject, e.body) }))
+  on('nkDeveloper.recordFailure', async ($, e) => ({ value: await recordFailure($, e.subject, e.body) }))
   on('nkDeveloper.toast', async ($, e) => {
     await toast($, e.text)
 

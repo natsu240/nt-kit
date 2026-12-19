@@ -1,7 +1,7 @@
 import type { BandInput, Links, Projected } from './band'
 
 /** パネルのボタンの種類。行き先は URL。 */
-export type PanelLinkKind = 'app' | 'issue' | 'pr'
+export type PanelLinkKind = 'app' | 'pr'
 
 export type PanelLink = { kind: PanelLinkKind; target?: string; label?: string; title?: string }
 
@@ -44,7 +44,6 @@ function panelLimit(limit: Projected): PanelLimit {
 export function panelLinks(links: Links): PanelLink[] {
   const result: PanelLink[] = []
   if (links.appUrl && /^https?:\/\//.test(links.appUrl)) result.push({ kind: 'app', target: links.appUrl })
-  if (links.issue?.title) result.push({ kind: 'issue', label: `#${links.issue.number}`, title: links.issue.title, ...(links.issue.url ? { target: links.issue.url } : {}) })
   if (links.pr?.title) result.push({ kind: 'pr', label: `#${links.pr.number}`, title: links.pr.title, ...(links.pr.url ? { target: links.pr.url } : {}) })
 
   return result

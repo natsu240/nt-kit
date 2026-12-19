@@ -33,9 +33,8 @@ async function denial($: Engine, command: string): Promise<string | undefined> {
 function cases(title: string, expected: 'deny' | 'pass', commands: readonly string[], runner?: Runner) {
   test(title, async ($, on) => {
     gitEngine(on, runner)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     for (const command of commands) {
-      for (const skill of ['implement', 'commit', 'pr']) await $.tool.call({ tool: 'Skill', skill } as never)
+      for (const skill of ['commit', 'pr']) await $.tool.call({ tool: 'Skill', skill } as never)
       expect([command, (await denial($, command)) !== undefined]).toEqual([command, expected === 'deny'])
     }
   })
@@ -63,15 +62,13 @@ describe('データベースの作り直し', () => {
 })
 
 describe('ワークツリーの作り方', () => {
-  cases('git worktree add と、--agent と --prompt が揃わない orca worktree create は止める', 'deny', [
+  cases('git worktree add は止める', 'deny', [
     'git worktree add ../wt -b issue-1',
     'git -C /tmp/repo worktree add --detach /tmp/wt',
     '/usr/bin/git worktree add ../wt issue-1',
-    'orca worktree create --repo path:/r --name a',
-    'orca worktree create --repo path:/r --name a --agent claude',
-    'git status && orca worktree create --repo path:/r --prompt x',
   ])
-  cases('一覧・削除・ヘルプ・揃った create・本文の中の語は止めない', 'pass', [
+  cases('一覧・削除・ヘルプ・orca worktree create・本文の中の語は止めない', 'pass', [
+    'orca worktree create --repo path:/r --name a',
     'git worktree list --porcelain',
     'git worktree remove ../wt',
     "orca worktree create --repo path:/r --name a --agent claude --prompt 'x'",
@@ -79,10 +76,10 @@ describe('ワークツリーの作り方', () => {
     "grep -rn 'git worktree add' ./docs",
     "git commit -m 'orca worktree create を直した'",
   ])
-  test('git worktree add の拒否文は、Issue の番号が要るのは worktree.name に <番号> があるときだけで、読むだけなら git archive で済むと案内する', async ($, on) => {
+  test('git worktree add の拒否文は、worktree_start で作り、読むだけなら git archive で済むと案内する', async ($, on) => {
     gitEngine(on)
     const reason = (await denial($, 'git worktree add --detach /tmp/wt origin/main')) ?? ''
-    expect([reason.includes('<番号> が無ければ、Issue の無い作業は label だけで作れる'), reason.includes('git archive')]).toEqual([true, true])
+    expect([reason.includes('worktree_start'), reason.includes('git archive')]).toEqual([true, true])
   })
 })
 
@@ -103,7 +100,7 @@ describe('シークレットの git add', () => {
     test(title, async ($, on) => {
       gitEngine(on, undefined, { files: FILES })
       for (const command of commands) {
-        for (const skill of ['implement', 'commit']) await $.tool.call({ tool: 'Skill', skill } as never)
+        for (const skill of ['commit']) await $.tool.call({ tool: 'Skill', skill } as never)
         expect([command, (await denial($, command)) !== undefined]).toEqual([command, expected === 'deny'])
       }
     })
@@ -158,6 +155,7 @@ function authorCases(title: string, expected: 'deny' | 'pass', commands: readonl
   test(title, async ($, on) => {
     gitEngine(on, authors, { files })
     for (const command of commands) {
+      for (const skill of ['commit', 'pr']) await $.tool.call({ tool: 'Skill', skill } as never)
       const reason = await denial($, command)
       expect([command, expected === 'deny' ? /マージしてよい作成者|GraphQL・curl/.test(reason ?? '') : reason === undefined]).toEqual([command, true])
     }
@@ -242,22 +240,6 @@ describe('マージと pull', () => {
     }
   })
   cases('未コミットの変更があれば pull を止める', 'deny', ['git pull'], argv => (argv.includes('status') ? ran(' M a.ts\n') : undefined))
-})
-
-describe('base が古いまま切るブランチ', () => {
-  const onMain: Runner = argv => {
-    const key = argv.slice(3).join(' ')
-    if (key === 'rev-parse --absolute-git-dir') return ran('/repo/.git\n')
-    if (key === 'symbolic-ref --short HEAD') return ran('main\n')
-    if (key === 'symbolic-ref --quiet --short refs/remotes/origin/HEAD') return ran('origin/main\n')
-    if (key.startsWith('rev-parse --verify')) return ran()
-    return undefined
-  }
-  cases('一度も fetch していない base から切るのは止める', 'deny', ['git switch -c issue-1'], onMain)
-  cases('同じコマンドで先に fetch するなら止めない', 'pass', ['git fetch origin && git switch -c issue-1'], onMain)
-  cases('base 以外のブランチから切るのは止めない', 'pass', ['git switch -c issue-1'], argv =>
-    argv.slice(3).join(' ') === 'symbolic-ref --short HEAD' ? ran('feature\n') : onMain(argv),
-  )
 })
 
 describe('本体のチェックアウトでのブランチ作成', () => {
@@ -350,6 +332,47 @@ describe('本体のチェックアウトでのコミットの切り替え', () =
   cases('ブランチから外れた本体でも、ローカルのブランチ以外への切り替えは止める', 'deny', ['git checkout abc1234', 'gh pr checkout 775'], detached)
   cases('ブランチから外れた本体で、ローカルのブランチへ戻すのは止めない', 'pass', ['git checkout -q main', 'git switch main'], detached)
 
+  /** develop・feature をローカルのブランチ、feature2 をリモートだけのブランチとして答える本体。 */
+  const branches: Runner = argv => {
+    const key = argv.slice(3).join(' ')
+    if (key.startsWith('show-ref --verify --quiet refs/heads/')) return ['develop', 'feature'].some(b => key.endsWith(`/${b}`)) ? ran() : undefined
+    if (key === 'rev-parse --verify --quiet develop^{commit}') return ran('x\n')
+
+    return checkout(false)(argv)
+  }
+
+  /** 送り元を付けて入力し、各コマンドを止めるかを確かめる。 */
+  function turnCases(title: string, prompt: string, origin: { kind: string; name?: string }, expected: readonly (readonly [string, boolean])[]) {
+    test(title, async ($, on) => {
+      gitEngine(on, branches)
+      on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+      await $.prompt.submit({ text: prompt, origin } as never)
+      for (const [command, denied] of expected) {
+        expect([command, (await denial($, command)) !== undefined]).toEqual([command, denied])
+      }
+    })
+  }
+
+  turnCases('人が今のターンで名前を挙げたブランチへの切り替えだけを通す', '今プライマリが staging になってるから develop に変えようか。feature2 も', { kind: 'composer' }, [
+    ['git checkout develop', false],
+    ['git switch develop', false],
+    ['git checkout feature2', false],
+    ['git checkout feature', true],
+    ['git checkout --detach develop', true],
+    ['git switch -', true],
+    ['gh pr checkout 775', true],
+  ])
+  turnCases('大文字で和文に続けて名前を挙げても通す', 'ブランチをちゃんと…Developにしてあげなきゃいけないんじゃないの', { kind: 'composer' }, [['git checkout develop', false]])
+  turnCases('名前を含む別の語しか無い発言では止める', 'developer 向けの文を直して', { kind: 'composer' }, [['git checkout develop', true]])
+  turnCases('mod が送った通知にブランチ名があっても止める', '本体は staging に居るため、develop の ref だけ追いつかせました', { kind: 'plugin', name: 'nt-developer' }, [
+    ['git checkout develop', true],
+  ])
+
+  test('拒否文は、人が名前を挙げて頼めば通ると案内する', async ($, on) => {
+    gitEngine(on, branches)
+    expect(await denial($, 'git checkout develop')).toContain('切り替え先のブランチ名を挙げて頼んだとき')
+  })
+
   test('worktree.use が false のリポジトリの本体では止めない', async ($, on) => {
     gitEngine(on, checkout(false), { files: { '/code/x/claude.local.json': JSON.stringify({ worktree: { use: false } }) } })
     expect(await denial($, 'gh pr checkout 775 --detach -f')).toBeUndefined()
@@ -357,97 +380,9 @@ describe('本体のチェックアウトでのコミットの切り替え', () =
   })
 })
 
-describe('skill を通すコマンド', () => {
-  test('skill 1回で同じ種類のコマンドを1回だけ通す', async ($, on) => {
-    gitEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    expect(await denial($, 'git commit -m x')).toContain('nt-developer:commit')
-    await $.tool.call({ tool: 'Skill', skill: 'nt-developer:commit' } as never)
-    expect(await denial($, 'git commit -m x')).toBeUndefined()
-    expect(await denial($, 'git commit -m y')).toContain('nt-developer:commit')
-    expect(await denial($, 'git status')).toBeUndefined()
-  })
-
-  test('失敗したコマンドは使った回数に数えない', async ($, on) => {
-    gitEngine(on, undefined, { fail: c => c.includes('fail') })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    await $.tool.call({ tool: 'Bash', command: 'gh pr create --title fail --assignee @me' } as never)
-    expect(await denial($, 'gh pr create --title t --assignee @me')).toBeUndefined()
-  })
-})
-
-describe('git add の失敗の後のコミット', () => {
-  test('失敗した git add の後にステージを確かめずにコミットするのは止め、確かめたら通す', async ($, on) => {
-    gitEngine(on, undefined, { fail: c => c.startsWith('git add') })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    await $.tool.call({ tool: 'Skill', skill: 'commit' } as never)
-    await $.tool.call({ tool: 'Skill', skill: 'commit' } as never)
-    await $.tool.call({ tool: 'Bash', command: 'git add a.ts' } as never)
-    expect(await denial($, 'git commit -m x')).toContain('直前の git add は失敗している')
-    await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
-    expect(await denial($, 'git commit -m x')).toBeUndefined()
-  })
-})
-
-describe('PR の state を見ない push', () => {
-  const hasPr: Runner = argv => {
-    if (argv.includes('symbolic-ref')) return ran('issue-1\n')
-    if (argv[0] === 'gh' && argv.includes('list')) return ran('1\n')
-    return undefined
-  }
-  test('このターンで state を確かめていなければ止め、確かめたら通す', async ($, on) => {
-    gitEngine(on, hasPr)
-    on('prompt.submit', ($, e) => ({ text: e.text }) as never)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    await $.prompt.submit({ text: '直して' } as never)
-    expect(await denial($, 'git push')).toContain('PR の state')
-    await $.tool.call({ tool: 'Bash', command: 'gh pr view 1 --json state' } as never)
-    expect(await denial($, 'git push')).toBeUndefined()
-    await $.prompt.submit({ text: '次も' } as never)
-    expect(await denial($, 'git push')).toContain('PR の state')
-  })
-  cases('初回の push・タグ・削除は止めない', 'pass', ['git push -u origin issue-1', 'git push --tags', 'git push origin --delete old'], hasPr)
-  cases('PR の無いブランチは止めない', 'pass', ['git push'], argv => (argv[0] === 'gh' ? ran('0\n') : hasPr(argv)))
-})
-
-describe('rebase の drop', () => {
-  test('git show で確かめずに drop するのは止め、確かめたら通す', async ($, on) => {
-    gitEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    const rebase = `GIT_SEQUENCE_EDITOR="sed -i 's/^pick abc/drop abc/'" git rebase -i HEAD~3`
-    expect(await denial($, rebase)).toContain('drop')
-    await $.tool.call({ tool: 'Bash', command: 'git show abc --stat' } as never)
-    expect(await denial($, rebase)).toBeUndefined()
-  })
-})
-
 describe('PR の本文', () => {
-  const draft = { questions: [{ question: 'PR 本文の下書きはこれでいい？', header: 'PR', multiSelect: false, options: [{ label: 'はい' }, { label: 'いいえ' }] }] }
-
-  const confirmBody = (argv: readonly string[]) => (argv.slice(3).join(' ').includes('--git-common-dir') ? ran('/code/x/.git\n') : undefined)
-  const withConfirm = { files: { '/code/x/claude.local.json': JSON.stringify({ pr: { confirmBody: true } }) } }
-
-  test('pr.confirmBody のリポジトリでは、reviewer 付きの作成を下書きを AskUserQuestion で見せるまで止める', async ($, on) => {
-    gitEngine(on, confirmBody, withConfirm)
-    on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: { questions: draft.questions, answers: { 'PR 本文の下書きはこれでいい？': 'はい' } } }) as never)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    expect(await denial($, 'gh pr create --title t --reviewer someone')).toContain('PR 本文の下書き')
-    await $.tool.call({ tool: 'AskUserQuestion', ...draft } as never)
-    expect(await denial($, 'gh pr create --title t --reviewer someone')).toBeUndefined()
-  })
-
-  test('pr.confirmBody の無いリポジトリでは、reviewer 付きの作成を止めない', async ($, on) => {
-    gitEngine(on, confirmBody)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    expect(await denial($, 'gh pr create --title t --reviewer someone')).toBeUndefined()
-  })
-
   test('他リポジトリの参照は止め、自リポジトリとファイルのアンカーは止めない', async ($, on) => {
     gitEngine(on, argv => (argv.includes('get-url') ? ran('git@github.com:me/self.git\n') : undefined))
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
     expect(await denial($, 'gh issue comment 1 --body "other/repo#3 を見て"')).toContain('他リポジトリ')
@@ -458,21 +393,19 @@ describe('PR の本文', () => {
   test('PR 本文の Issue を閉じるキーワードは止め、閉じない参照は止めない', async ($, on) => {
     const files = { '/closes.md': '## 概要\nCloses #12', '/fixes.md': '修正: Resolves #3', '/refs.md': '## 対象チケット\n- #12 Issue のタイトル' }
     gitEngine(on, undefined, { files })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const check = async (command: string) => {
       await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
       return denial($, command)
     }
 
-    expect(await check('gh pr create --title t --body-file /tmp/closes.md')).toContain('Closes #12')
+    expect(await check('gh pr edit 2 --body-file /tmp/closes.md')).toContain('Closes #12')
     expect(await check('gh pr edit 1 --body-file /tmp/fixes.md')).toContain('Resolves #3')
-    expect(await check('gh pr create --title t --body-file /tmp/refs.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/refs.md')).toBeUndefined()
   })
 
   test('本文に無いパスの --attach は止め、同じパスなら止めない', async ($, on) => {
     const files = { '/shot.md': '## 画面\n\n![前](/s/before-01.png)\n' }
     gitEngine(on, undefined, { files })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const check = async (command: string) => {
       await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
       return denial($, command)
@@ -480,11 +413,11 @@ describe('PR の本文', () => {
 
     expect(await check("gh pr edit 1 --body-file /tmp/shot.md --attach '/s/before-01.png#前'")).toBeUndefined()
     expect(await check("gh pr edit 1 --body-file /tmp/shot.md --attach 'before-01.png#前'")).toContain('本文に無いパスの attach')
-    expect(await check("gh pr create --title t --body '![後](/s/after.png)' --attach /s/after.png")).toBeUndefined()
-    expect(await check('gh pr create --title t --body x --attach /s/after.png')).toContain('/s/after.png')
+    expect(await check("gh pr edit 2 --body '![後](/s/after.png)' --attach /s/after.png")).toBeUndefined()
+    expect(await check('gh pr edit 2 --body x --attach /s/after.png')).toContain('/s/after.png')
   })
 
-  test('PR 本文の Slack の DM リンクと、小見出しの無い5項目以上の節は止める', async ($, on) => {
+  test('PR 本文の Slack の DM リンクは止め、箇条書きの多い節は止めない', async ($, on) => {
     const five = ['## 影響範囲', '- a', '- b', '- c', '- d', '- e'].join('\n')
     const split = ['## 影響範囲', '### 画面', '- a', '- b', '- c', '### API', '- d', '- e'].join('\n')
     const fencedFive = ['## 動作確認内容', '```', '- a', '- b', '- c', '- d', '- e', '```'].join('\n')
@@ -498,24 +431,22 @@ describe('PR の本文', () => {
       '/fenced.md': fencedFive,
     }
     gitEngine(on, undefined, { files })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const check = async (command: string) => {
       await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
       return denial($, command)
     }
-    expect(await check('gh pr create --title t --body-file /tmp/dm.md')).toContain('DM')
+    expect(await check('gh pr edit 2 --body-file /tmp/dm.md')).toContain('DM')
     expect(await check('gh pr edit 1 --body-file /tmp/client-dm.md')).toContain('DM')
-    expect(await check('gh pr create --title t --body-file /tmp/five.md')).toContain('## 影響範囲（5 項目）')
-    expect(await check('gh pr create --title t --body-file /tmp/channel.md')).toBeUndefined()
-    expect(await check('gh pr create --title t --body-file /tmp/split.md')).toBeUndefined()
-    expect(await check('gh pr create --title t --body-file /tmp/four.md')).toBeUndefined()
-    expect(await check('gh pr create --title t --body-file /tmp/fenced.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/five.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/channel.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/split.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/four.md')).toBeUndefined()
+    expect(await check('gh pr edit 2 --body-file /tmp/fenced.md')).toBeUndefined()
     expect(await check('gh pr edit 1 --add-label gripe')).toBeUndefined()
   })
 
   test('PR・Issue への投稿の Gmail・Google Chat・Slack の DM のリンクは止め、公開の資料のリンクは止めない', async ($, on) => {
     gitEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const check = async (command: string) => {
       await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
 
@@ -531,7 +462,6 @@ describe('PR の本文', () => {
 
   test('コミットの Co-Authored-By は止める', async ($, on) => {
     gitEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     await $.tool.call({ tool: 'Skill', skill: 'commit' } as never)
     expect(await denial($, 'git commit -m "x" -m "Co-Authored-By: Claude <a@b>"')).toContain('Co-Authored-By')
     expect(await denial($, 'grep -r Co-Authored-By .githooks')).toBeUndefined()
@@ -540,13 +470,18 @@ describe('PR の本文', () => {
 
 describe('付け忘れのフラグ', () => {
   test('足りないフラグを区間の末尾に書き足す', () => {
-    expect(rewriteBashCommand('gh pr create --title "a; b"').command).toBe('gh pr create --title "a; b" --assignee @me')
     expect(rewriteBashCommand('orca worktree rm --worktree path:/w --json && ls').command).toBe('orca worktree rm --worktree path:/w --json --run-hooks && ls')
     expect(rewriteBashCommand('dbdocs build a.dbml --project w/n').command).toBe('dbdocs build a.dbml --project w/n --private')
   })
 
+  test('リダイレクトがあれば、その前に書き足す', () => {
+    expect(rewriteBashCommand('orca worktree rm --worktree path:/x --delete-branch --json 2>&1 | head -5').command).toBe('orca worktree rm --worktree path:/x --delete-branch --json --run-hooks 2>&1 | head -5')
+    expect(rewriteBashCommand('dbdocs build a.dbml &> log && echo ok').command).toBe('dbdocs build a.dbml --private &> log && echo ok')
+    expect(rewriteBashCommand('dbdocs build a.dbml >&2').command).toBe('dbdocs build a.dbml --private >&2')
+  })
+
   test('付いているもの・ヘルプ・本文の中の語には書き足さない', () => {
-    for (const c of ['gh pr create -a @me', 'gh pr edit 1 --add-assignee @me', 'orca worktree rm --help', 'dbdocs build x --private', "git commit -m 'gh pr create'"]) {
+    for (const c of ['gh pr create --title t', 'orca worktree rm --help', 'dbdocs build x --private', "git commit -m 'gh pr create'"]) {
       expect(rewriteBashCommand(c)).toEqual({ command: c, fixes: [] })
     }
   })
@@ -554,7 +489,6 @@ describe('付け忘れのフラグ', () => {
   test('書き足したコマンドで実行し、Claude に知らせる', async ($, on) => {
     const seen: string[] = []
     gitEngine(on, undefined, { ran: seen })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const result = await $.tool.call({ tool: 'Bash', command: 'dbdocs build a.dbml' } as never)
     expect(seen).toEqual(['dbdocs build a.dbml --private'])
     expect(result.context?.join('\n')).toContain('--private')

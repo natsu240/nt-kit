@@ -1,29 +1,77 @@
 import type { EngineInterface } from 'claude-code'
 import { unreferencedAttachments, unreferencedMessage } from '../shell/attach'
-import { atCommandHead, GH_SUB, GIT_SUB, postTargets, quotedCommandWords, reviewTargets, SP } from '../shell/command'
+import { atCommandHead, GH_SUB, GIT_SUB, mergeCalls, postTargets, quotedCommandWords, reviewTargets, SP, words } from '../shell/command'
 import { bodyFilePaths, commandWithBodyFiles, isGhBodyPostCommand, isGhPrPostCommand } from '../shell/patterns'
 import { mergeRefusal, myLogin, prAuthor } from '../shell/pr-author'
-import { privateLinks, sectionsNeedingSubheadings, SUBHEADING_THRESHOLD } from '../shell/pr-body'
+import { handWrittenCaptureSection, privateLinks, prSectionsProblem } from '../shell/pr-body'
 import { gh, git } from '../shell/process'
-import { askedQuestions, normalizeForMatch } from '../shell/records'
-import { currentBranch, localConfig, originOwnerRepo, resolvePath } from '../shell/repo'
+import { askedQuestions } from '../shell/records'
+import { currentBranch, originOwnerRepo, resolvePath } from '../shell/repo'
 import { stripQuoted } from '../shell/strip'
+import { currentTurn } from '../shell/turn'
 import type { BashCall } from './git-rules'
 
-const PR_CREATE = atCommandHead(`${GH_SUB}pr${SP}+create(${SP}|$)`)
+const REVIEWER_FIELD = /^reviewers(\[\])?=(.*)$/s
 
-/** pr skill が下書きを提示するときの AskUserQuestion の質問文に必ず入れる語。 */
-export const DRAFT_APPROVAL_MARKER = 'PR 本文の下書き'
+/** 1つのコマンドの語の、flags のどれかに渡した値（`--flag 値` と `--flag=値`）。 */
+function flagValues(ws: readonly string[], flags: readonly string[]): string[] {
+  return ws.flatMap((w, i) => {
+    if (flags.includes(w)) return [ws[i + 1] ?? '']
+    const eq = flags.find(f => f.startsWith('--') && w.startsWith(`${f}=`))
 
-/** 本体の claude.local.json の pr.confirmBody が true のリポジトリで、reviewer 付きの gh pr create を本文の下書きの承認を取らずに打つなら拒否文を返す。作成した瞬間に通知が飛び、後から直しても直す前の文章が届いたままになる。 */
-export async function reviewerDraftDenial($: EngineInterface, call: BashCall): Promise<string | undefined> {
-  if (!PR_CREATE.test(call.stripped) || !/(^|[ \t])(--reviewer([ \t]|=)|-r[ \t])/m.test(call.stripped)) return undefined
-  if ((await localConfig($, call.cwd)).pr?.confirmBody !== true) return undefined
-  const marker = normalizeForMatch(DRAFT_APPROVAL_MARKER)
-  if ((await askedQuestions($)).some(r => r.questions.some(q => normalizeForMatch(q).includes(marker)))) return undefined
-  return `🚫 reviewer 付きの gh pr create を、本文の下書きの承認を取らずに実行しようとしています。作成した瞬間にレビュー依頼の通知が飛び、あとから本文を直しても直す前の文章が相手に届いたままになります。
-gh pr create へ渡す本文の全文を会話の出力に出し、そのうえで AskUserQuestion の質問文に「${DRAFT_APPROVAL_MARKER}」を含めて承認を取ってから実行し直してください。縮めた要約を提示して済ませないでください。
-先に本文を固めたくない場合は、--reviewer を外して作成し、本文を確定してから gh pr edit --add-reviewer でレビュアーを追加してください。gh pr edit も /pr の起動1回分を使うので、追加の前に Skill ツールで nt-developer:pr を起動し直してください。`
+    return eq === undefined ? [] : [w.slice(eq.length + 1)]
+  })
+}
+
+/** gh api で PR のレビュアーを指名する呼び出しの login。POST でなければ空。 */
+function apiReviewers(ws: readonly string[]): string[] {
+  if (!ws.some(w => /(^|\/)pulls\/[0-9]+\/requested_reviewers$/.test(w))) return []
+  const fields = flagValues(ws, ['-f', '-F', '--field', '--raw-field'])
+  const method = flagValues(ws, ['-X', '--method'])[0]?.toUpperCase() ?? (fields.length > 0 ? 'POST' : 'GET')
+  if (method !== 'POST') return []
+
+  return fields.flatMap(f => REVIEWER_FIELD.exec(f)?.[2]?.split(',') ?? [])
+}
+
+/** gh pr edit --add-reviewer・gh pr create --reviewer・gh api の requested_reviewers への POST で指名する login。 */
+export function requestedReviewers(command: string): string[] {
+  return quotedCommandWords(stripQuoted(command, true))
+    .flatMap(raw => {
+      const ws = raw.map(unquote)
+      if (ws[0] !== 'gh') return []
+      if (ws.includes('api')) return apiReviewers(ws)
+      const at = ws.indexOf('pr')
+      const sub = at === -1 ? undefined : ws[at + 1]
+      const flags = sub === 'edit' ? ['--add-reviewer'] : sub === 'create' ? ['--reviewer', '-r'] : []
+
+      return flagValues(ws.slice(at + 2), flags).flatMap(v => v.split(','))
+    })
+    .map(r => r.trim())
+    .filter(r => r !== '' && r !== '@me')
+}
+
+/** text に name が出てくるか。英数字だけの名前は、前後が英数字でないところだけを数える。 */
+function mentions(text: string, name: string): boolean {
+  if (!/^[a-z0-9_-]+$/.test(name)) return text.includes(name)
+
+  return new RegExp(`(^|[^a-z0-9_-])${name}($|[^a-z0-9_-])`).test(text)
+}
+
+/**
+ * ユーザーが名前を挙げていない人をレビュアーに指名するなら拒否文を返す。CODEOWNERS にチームがいるリポジトリでは、Ready の後に足すと自動で選ばれた人と2人に依頼が届く。
+ *
+ * 名前を挙げたと見なすのは、login が、今のターンで人が打った入力・スラッシュコマンドの引数か、AskUserQuestion の答えに入っているとき。
+ */
+export async function unrequestedReviewerDenial($: EngineInterface, call: BashCall): Promise<string | undefined> {
+  const reviewers = requestedReviewers(call.command)
+  if (reviewers.length === 0) return undefined
+  const turn = await currentTurn($)
+  const answers = (await askedQuestions($)).flatMap(q => Object.values(q.answers ?? {}))
+  const said = [turn.byPerson ? turn.prompt : '', ...(turn.commands ?? []), ...answers].join('\n').toLowerCase()
+  const unasked = reviewers.filter(login => !mentions(said, login.trim().toLowerCase()))
+  if (unasked.length === 0) return undefined
+
+  return `🚫 ユーザーが頼んでいない人（${unasked.join(', ')}）をレビュアーに指名するな。CODEOWNERS にチームがいるリポジトリでは、Ready の後に足すと自動で選ばれた人と指名した人の2人に依頼が届く。頼まれた指名なら、相手を AskUserQuestion で確かめてから打ち直せ。特定の人に頼むときは、Draft のうちに指名してから gh pr ready で Ready にしろ。`
 }
 
 /** 自分の PR への gh pr review と、push していないコミットがあるのに「修正しました」と書いた投稿なら拒否文を返す。 */
@@ -168,17 +216,11 @@ export async function prBodyRuleDenial($: EngineInterface, call: BashCall): Prom
   if (closing !== undefined) {
     return `🚫 PR 本文に「${closing}」を書くな。マージで Issue が自動で閉じる。Issue は「## 対象チケット」節のリンクで参照しろ。`
   }
+  if (handWrittenCaptureSection(text)) {
+    return '🚫 PR 本文の「## 画面のキャプチャ」節を手で書くな。節を外して送り直し、PR ができてから mcp__nt-developer__pr_captures に確かめたことと変更前・変更後の画像のパスを渡して載せろ。'
+  }
 
-  const sections = sectionsNeedingSubheadings(text)
-  if (sections.length === 0) return undefined
-
-  const list = sections.map(s => `${s.heading}（${s.bullets} 項目）`).join('、')
-
-  return [
-    '🚫 PR 本文が nt-developer:pr の references/body.md の規則に反している。直してから実行し直せ。',
-    `- 箇条書きが ${SUBHEADING_THRESHOLD} 項目以上の節は、論点ごとに \`### <論点の名前>\` の小見出しで分けろ: ${list}`,
-    'ほかの節も、論点が2つ以上混ざっていれば小見出しで分けろ。下書きの承認を取った後なら、直した全文を出して承認を取り直せ。',
-  ].join('\n')
+  return undefined
 }
 
 const COMMIT = atCommandHead(`${GIT_SUB}commit(${SP}|$)`)
@@ -191,4 +233,79 @@ export async function coauthorDenial($: EngineInterface, call: BashCall): Promis
     '🚫 git commit に Co-Authored-By が含まれている。規約で禁止。',
     '   Co-Authored-By 行を外して再実行してください。',
   ].join('\n')
+}
+
+const PR_READY = atCommandHead(`${GH_SUB}pr${SP}+ready((?:${SP}[^;&|)\\n]*)?)`)
+const BODY_FLAG = /^(--body|-b|--body-file|-F)(=|$)/
+
+/** `gh pr ready` で Ready にする PR の番号（番号を省いたカレントブランチの PR は undefined）。`--undo` で Draft に戻すものは除く。 */
+function readiedPrs(stripped: string): (number | undefined)[] {
+  const ready = PR_READY.exec(stripped)
+  const readyArgs = words(ready?.[1] ?? '')
+  if (ready === null || readyArgs.includes('--undo')) return []
+  const n = readyArgs.find(a => /^[0-9]+$/.test(a))
+
+  return [n === undefined ? undefined : Number(n)]
+}
+
+/** `gh pr merge` でマージする PR の番号。 */
+function mergedPrs(command: string, stripped: string): (number | undefined)[] {
+  return mergeCalls(command, stripped).flatMap(m => (m.kind === 'pr' && m.target.repo === undefined ? [m.target.pr] : []))
+}
+
+/** 同じコマンドの `gh pr edit` で本文を書き換える PR の番号（番号を省いたカレントブランチの PR は undefined）。 */
+function bodyEditedPrs(command: string): (number | undefined)[] {
+  return quotedCommandWords(stripQuoted(command, true)).flatMap(raw => {
+    const ws = raw.map(unquote)
+    const at = ws.indexOf('pr')
+    if (ws[0] !== 'gh' || at === -1 || ws[at + 1] !== 'edit' || !ws.some(w => BODY_FLAG.test(w))) return []
+    const n = ws.slice(at + 2).find((w, i, rest) => /^[0-9]+$/.test(w) && !(rest[i - 1] ?? '').startsWith('-'))
+
+    return [n === undefined ? undefined : Number(n)]
+  })
+}
+
+/** `gh pr view --json author,body` の出力。読めなければ undefined。 */
+function parseAuthorBody(stdout: string): { author: string; body: string } | undefined {
+  try {
+    const view = JSON.parse(stdout) as { author?: { login?: string }; body?: string }
+    return { author: view.author?.login ?? '', body: view.body ?? '' }
+  } catch {
+    return undefined
+  }
+}
+
+/** 自分の PR の本文の節の問題。他人の PR・読めない PR・問題が無い PR は undefined。 */
+async function sectionsProblemOf($: EngineInterface, cwd: string, pr: number | undefined): Promise<string | undefined> {
+  const me = await myLogin($, cwd)
+  const view = await gh($, cwd, ['pr', 'view', ...(pr === undefined ? [] : [String(pr)]), '--json', 'author,body'], 30_000)
+  const parsed = view.ok ? parseAuthorBody(view.stdout) : undefined
+  if (parsed === undefined || me === '' || parsed.author !== me) return undefined
+
+  return prSectionsProblem(parsed.body)
+}
+
+/**
+ * 自分の PR を Ready にする・マージするときに、本文に要る節が欠けているか、条件付きの節が「なし」だけなら拒否文を返す。変更の中身と確かめたことを PR に残させるため。
+ *
+ * 同じコマンドの gh pr edit で書き換えた本文は実行の前に読めないので、書き換えと Ready・マージを別の Bash に分けさせる。実行の後に確かめて Draft に戻すと、Ready の通知が2回飛ぶ。
+ */
+export async function prSectionsDenial($: EngineInterface, call: BashCall): Promise<string | undefined> {
+  const edited = bodyEditedPrs(call.command)
+  const merged = mergedPrs(call.command, call.stripped)
+  const sameAsEdited = (pr: number | undefined) => edited.length > 0 && (pr === undefined || edited.includes(pr) || edited.includes(undefined))
+  if (merged.some(sameAsEdited)) {
+    return '🚫 同じコマンドの gh pr edit で書き換えた本文は、マージの前に読めず節を確かめられない。本文の書き換えとマージを別の Bash に分けて打て。'
+  }
+  const readied = readiedPrs(call.stripped)
+  if (readied.some(sameAsEdited)) {
+    return '🚫 同じコマンドの gh pr edit で書き換えた本文は、Ready の前に読めず節を確かめられない。本文の書き換えと gh pr ready を別の Bash に分けて打て。'
+  }
+  const prs = [...readied, ...merged]
+  for (const pr of prs) {
+    const problem = await sectionsProblemOf($, call.cwd, pr)
+    if (problem !== undefined) return `🚫 ${pr === undefined ? 'この PR' : `PR #${pr}`} の本文の ${problem}Ready にする・マージする前に gh pr edit で直せ。`
+  }
+
+  return undefined
 }

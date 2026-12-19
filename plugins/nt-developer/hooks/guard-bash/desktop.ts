@@ -58,7 +58,7 @@ export function withOrcaComputer(command: string): { command: string; fixes: Fix
   return { command: orca, fixes: [{ path: 'command', what: '画面操作を orca computer に置き換えた', before: command.trim(), after: orca }] }
 }
 
-const STATE_NOTE = '（mod が操作できる要素だけに絞った。本文の文字を探すなら mcp__nt-developer__computer_state の text、全要素なら all: true を使え）'
+const STATE_NOTE = '（mod が操作できる要素だけに絞った。全要素が要るならパイプで繋いで打て。繋いだコマンドの出力は絞らない）'
 
 const MERGE_STDERR = /(^|[ \t])2>&1(?=[ \t]|$)/g
 
@@ -115,5 +115,5 @@ export function desktopDenial(command: string): string | undefined {
   const stripped = stripQuoted(command)
   const matched = SCREEN_TOOL.exec(stripped)?.[1] ?? (OSASCRIPT.test(stripped) && command.includes('System Events') ? 'System Events の osascript' : undefined)
   if (matched === undefined) return undefined
-  return `🚫 PC の画面操作・画面確認に ${matched} を使うな。mcp__nt-developer__computer_state / computer_action を使え: 対象のアプリを orca computer list-apps で調べ、computer_state で画面の要素を見て（要素に文字が出ない画面は screenshot: true で画像を撮れ）、computer_action で操作しろ。アプリを名指しした keystroke・key code だけの osascript は mod が orca computer に置き換える。`
+  return `🚫 PC の画面操作・画面確認に ${matched} を使うな。Bash の orca computer を使え: 対象のアプリを orca computer list-apps で調べ、get-app-state で画面の要素を見て、click・type-text 等で操作しろ。要素に文字が出ない画面は --json で撮った画像を Read で開け。アプリを名指しした keystroke・key code だけの osascript は mod が orca computer に置き換える。`
 }

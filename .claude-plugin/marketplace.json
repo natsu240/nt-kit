@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "nt-developer",
-      "description": "開発ワークフロー全般をまとめた plugin。Git・自分の差分のコードレビュー（deep-review）・コードスタイル規約・実装計画管理・Web調査・ブラウザ操作・Mac アプリの画面操作・トークン消費分析・過去の会話の検索・ステータスライン・MCP サーバー設定・出力スタイル等を提供する。",
+      "description": "開発ワークフロー全般をまとめた plugin。Git・PR 作成・コードスタイル規約・ブラウザ操作・Mac アプリの画面操作・トークン消費分析・過去の会話の検索・ステータスライン・MCP サーバー設定・出力スタイル等を提供する。",
       "source": "./plugins/nt-developer"
     },
     {

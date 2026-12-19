@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 import { NOTE_PREFIXES } from './denials'
-import { assertShards, attributeCaps, DENIAL_INDEX, EsError, esRequest, keywordFields, LOG_INDEX, prepare, RATE_LIMIT_INDEX, search, subscriptionRequests, withKeywordFields, type EsBody, type FieldCaps, type Period } from './es'
+import { antigravityRequests, assertShards, attributeCaps, DENIAL_INDEX, EsError, esRequest, keywordFields, LOG_INDEX, prepare, RATE_LIMIT_INDEX, rateLimitsOf, search, subscriptionRequests, withKeywordFields, type EsBody, type FieldCaps, type Period, type RateLimitService } from './es'
 
 type Hit = { _source: Record<string, unknown>; fields?: Record<string, unknown[]>; sort?: unknown[]; highlight?: Record<string, string[]> }
 type Bucket = Record<string, unknown> & { key: unknown; doc_count?: number }
@@ -313,26 +313,38 @@ export function accumulateIncrease(points: readonly { ts: number; value: number 
 
 const NO_RATE_LIMIT_INDEX = `${RATE_LIMIT_INDEX} インデックスがまだ無い。nt-developer の statusline の mod が記録するので、nt-developer を入れて Claude Code を開き直せ。`
 
-/** 利用枠（5時間枠・7日枠）の使用率の増え方を、同じ時間帯の消費の内訳と1時間単位で並べる。 */
-export async function rateLimitTimeline($: EngineInterface, days: number, period: Period): Promise<string> {
-  const since = new Date((await $.clock.now()) - days * 86_400_000).toISOString()
-  let hits: Hit[]
-  try {
-    const r = await search($, RATE_LIMIT_INDEX, { size: 10000, query: { range: { '@timestamp': { gte: since } } }, sort: [{ '@timestamp': 'asc' }], _source: ['@timestamp', 'five_hour', 'seven_day', 'project'] }, period)
-    hits = (r.hits as { hits: Hit[] }).hits
-  } catch (error) {
-    if (error instanceof EsError && error.status === 404) return NO_RATE_LIMIT_INDEX
-    throw error
-  }
+type RatePoint = { ts: number; five?: number; seven?: number; project?: string }
 
-  if (hits.length === 0) return `直近 ${days} 日の使用率の記録が無い(ステータスラインを出したセッションが無いか利用枠が動かなかった期間か、記録が無効)。`
-  const points = hits.map(h => ({
+async function rateLimitPoints($: EngineInterface, service: RateLimitService, since: string, period: Period): Promise<RatePoint[]> {
+  const query = { bool: { filter: [{ range: { '@timestamp': { gte: since } } }, rateLimitsOf(service)] } }
+  const r = await search($, RATE_LIMIT_INDEX, { size: 10000, query, sort: [{ '@timestamp': 'asc' }], _source: ['@timestamp', 'five_hour', 'seven_day', 'project'] }, period)
+  return (r.hits as { hits: Hit[] }).hits.map(h => ({
     ts: Date.parse(h._source['@timestamp'] as string),
     five: (h._source.five_hour as { used_percentage?: number } | undefined)?.used_percentage,
     seven: (h._source.seven_day as { used_percentage?: number } | undefined)?.used_percentage,
     project: h._source.project as string | undefined,
   }))
+}
 
+/** 利用枠（5時間枠・7日枠）の使用率の増え方を、同じ時間帯の消費の内訳と1時間単位で並べる。Antigravity（Gemini）の枠は Claude の枠と別に、トークン消費と並べる。 */
+export async function rateLimitTimeline($: EngineInterface, days: number, period: Period): Promise<string> {
+  const since = new Date((await $.clock.now()) - days * 86_400_000).toISOString()
+  let claude: RatePoint[]
+  let antigravity: RatePoint[]
+  try {
+    ;[claude, antigravity] = await Promise.all([rateLimitPoints($, 'claude-code', since, period), rateLimitPoints($, 'antigravity', since, period)])
+  } catch (error) {
+    if (error instanceof EsError && error.status === 404) return NO_RATE_LIMIT_INDEX
+    throw error
+  }
+
+  const claudeText = await claudeTimeline($, claude, days, since, period)
+  if (antigravity.length === 0) return claudeText
+  return `${claudeText}\n\n${await antigravityTimeline($, antigravity, since, period)}`
+}
+
+async function claudeTimeline($: EngineInterface, points: RatePoint[], days: number, since: string, period: Period): Promise<string> {
+  if (points.length === 0) return `直近 ${days} 日の使用率の記録が無い(ステータスラインを出したセッションが無いか利用枠が動かなかった期間か、記録が無効)。`
   const five = accumulateIncrease(points.map(p => ({ ts: p.ts, value: p.five })))
   const seven = accumulateIncrease(points.map(p => ({ ts: p.ts, value: p.seven })))
   const projects = new Map<string, Set<string>>()
@@ -393,6 +405,41 @@ export async function rateLimitTimeline($: EngineInterface, days: number, period
   return lines.join('\n')
 }
 
+const sumTokens = { input: { sum: { field: 'attributes.input_tokens' } }, output: { sum: { field: 'attributes.output_tokens' } }, cache_read: { sum: { field: 'attributes.cache_read_tokens' } } }
+const tokenText = (b: Bucket) => `入力 ${Math.round(value(b, 'input')).toLocaleString('en-US')} / 出力 ${Math.round(value(b, 'output')).toLocaleString('en-US')} / キャッシュ読み ${Math.round(value(b, 'cache_read')).toLocaleString('en-US')}`
+
+/** Antigravity（Gemini）の利用枠の増え方を、同じ時間帯のトークン消費と1時間単位で並べる。単価が取れないので費用は出さない。 */
+async function antigravityTimeline($: EngineInterface, points: RatePoint[], since: string, period: Period): Promise<string> {
+  const five = accumulateIncrease(points.map(p => ({ ts: p.ts, value: p.five })))
+  const seven = accumulateIncrease(points.map(p => ({ ts: p.ts, value: p.seven })))
+  const projects = new Map<string, Set<string>>()
+  for (const p of points) if (p.project) projects.set(hourKey(p.ts), (projects.get(hourKey(p.ts)) ?? new Set()).add(p.project))
+  const r = await search(
+    $,
+    LOG_INDEX,
+    { size: 0, query: antigravityRequests({ gte: since }), aggs: { by_hour: { date_histogram: { field: '@timestamp', calendar_interval: 'hour', time_zone: 'Asia/Tokyo', format: 'yyyy-MM-dd HH:00' }, aggs: sumTokens } } },
+    period,
+  )
+  const tokens = new Map(buckets(r.aggregations as Record<string, unknown>, 'by_hour').map(b => [b.key_as_string as string, tokenText(b)]))
+  const hours = [...new Set([...five.perHour.keys(), ...seven.perHour.keys(), ...five.resets.keys(), ...seven.resets.keys()])].sort()
+  const lines = ['Antigravity（Gemini）の利用枠の増え方とトークン消費(JST):']
+  if (hours.length === 0) return [...lines, '  記録が1点しかなく、増減を出せない(2点以上必要)。'].join('\n')
+  const row = (t: string, f: string, s: string, d: string) => `  ${pad(t, 18)} ${pad(f, 7, 'right')} ${pad(s, 7, 'right')}  ${d}`
+  lines.push(row('時刻', '5h増', '7d増', 'トークン / 作業先'))
+  for (const key of hours) {
+    let detail = tokens.get(key) ?? '-'
+    const repos = projects.get(key)
+    if (repos) detail += `  [${[...repos].sort().join(', ')}]`
+    const notes = [...(five.resets.has(key) ? ['5hリセット'] : []), ...(seven.resets.has(key) ? ['7dリセット'] : [])]
+    if (notes.length > 0) detail += `  (${notes.join('・')})`
+    const f = five.perHour.get(key)
+    const s = seven.perHour.get(key)
+    lines.push(row(key, f === undefined ? '-' : `+${f.toFixed(1)}`, s === undefined ? '-' : `+${s.toFixed(1)}`, detail))
+  }
+  lines.push('※ Gemini の利用枠は Claude の利用枠と別物だ。Antigravity の hook が Stop のたびに最短5分おきに記録する。')
+  return lines.join('\n')
+}
+
 // 一度ここまで使ったあとに、ここまで下がった記録があればリセットとみなす。古い値を書き続けるセッションの1%ほどの揺れはリセットに数えない。
 const RESET_AFTER_PERCENT = 10
 const RESET_FLOOR_PERCENT = 2
@@ -403,8 +450,8 @@ export function windowUsed(peak: number, latest: number, beforeReset: number | u
 }
 
 /** 枠の最初のリセットの時刻と、その前の最大・今の値を引く。2回目以降のリセットは数えない。 */
-async function windowUsage($: EngineInterface, resetsAt: number, period: Period): Promise<{ latest: number; beforeReset?: number; resetAt?: number }> {
-  const inWindow = { range: { 'seven_day.resets_at': { gte: resetsAt, lte: resetsAt, format: 'epoch_millis' } } }
+async function windowUsage($: EngineInterface, resetsAt: number, period: Period, service: RateLimitService = 'claude-code'): Promise<{ latest: number; beforeReset?: number; resetAt?: number }> {
+  const inWindow = { bool: { filter: [{ range: { 'seven_day.resets_at': { gte: resetsAt, lte: resetsAt, format: 'epoch_millis' } } }, rateLimitsOf(service)] } }
   const firstAt = async (filter: EsBody[]) => {
     const r = await search($, RATE_LIMIT_INDEX, { size: 0, query: { bool: { filter: [inWindow, ...filter] } }, aggs: { at: { min: { field: '@timestamp' } } } }, period)
     return (r.aggregations as { at: { value: number | null } }).at.value ?? undefined
@@ -437,6 +484,57 @@ async function windowUsage($: EngineInterface, resetsAt: number, period: Period)
  * 枠の区切りは seven_day.resets_at から取る。100%相当は使用率と消費が比例すると仮定した線形推定で、実測値ではない。
  */
 export async function rateLimitWindowCost($: EngineInterface, limit: number, period: Period): Promise<string> {
+  const claude = await claudeWindowCost($, limit, period)
+  if (claude === NO_RATE_LIMIT_INDEX) return claude
+  const antigravity = await antigravityWindowUsage($, limit, period)
+  return antigravity ? `${claude}\n\n${antigravity}` : claude
+}
+
+const windowsAgg = (limit: number) => ({
+  terms: { field: 'seven_day.resets_at', size: limit, order: { _key: 'desc' } },
+  aggs: {
+    max_used: { max: { field: 'seven_day.used_percentage' } },
+    min_used: { min: { field: 'seven_day.used_percentage' } },
+    first_seen: { min: { field: '@timestamp' } },
+    last_seen: { max: { field: '@timestamp' } },
+  },
+})
+
+/** Antigravity（Gemini）の7日枠ごとの使用率とトークン消費。記録が無ければ空文字。 */
+async function antigravityWindowUsage($: EngineInterface, limit: number, period: Period): Promise<string> {
+  const r = await search($, RATE_LIMIT_INDEX, { size: 0, query: rateLimitsOf('antigravity'), aggs: { windows: windowsAgg(limit) } }, period)
+  const windows = buckets(r.aggregations as Record<string, unknown>, 'windows')
+  if (windows.length === 0) return ''
+  const now = await $.clock.now()
+  const lines = ['Antigravity（Gemini）の7日枠ごとの使用率とトークン消費(JST、単価が取れないので費用は出さない):', '']
+  for (const w of windows) {
+    const resetsAt = Number(w.key)
+    const startsAt = resetsAt - 7 * 86_400_000
+    const t = await search(
+      $,
+      LOG_INDEX,
+      { size: 0, query: antigravityRequests({ gte: new Date(startsAt).toISOString(), lt: new Date(Math.min(resetsAt, now)).toISOString() }), aggs: { ...sumTokens, by_model: { terms: { field: 'attributes.model.keyword', size: 20 }, aggs: sumTokens } } },
+      period,
+    )
+    const aggs = t.aggregations as Record<string, unknown>
+    const { latest, beforeReset, resetAt } = await windowUsage($, resetsAt, period, 'antigravity')
+    const used = windowUsed(value(w, 'max_used'), latest, beforeReset)
+    lines.push(
+      `枠 ${jstMinute(startsAt)} 〜 ${jstMinute(resetsAt)}`,
+      `  観測できた使用率      ${value(w, 'min_used').toFixed(1)}% 〜 ${value(w, 'max_used').toFixed(1)}%（最新 ${latest.toFixed(1)}%）`,
+      `  使用率の合計          ${used.toFixed(1)}%${resetAt === undefined ? '' : `（${jstMinute(resetAt).slice(5)} に ${RESET_FLOOR_PERCENT}% 以下へ戻ったので、その前の最大 ${beforeReset?.toFixed(1)}% を足した）`}`,
+      `  記録があった範囲      ${jstMinute(value(w, 'first_seen')).slice(5)} 〜 ${jstMinute(value(w, 'last_seen')).slice(5)}（${(w.doc_count ?? 0).toLocaleString('en-US')} 点）`,
+      `  期間内のトークン      ${tokenText(aggs as Bucket)}`,
+      '  モデル別:',
+      ...buckets(aggs, 'by_model').map(b => `    ${String(b.key).padEnd(32)} ${tokenText(b)}`),
+      '',
+    )
+  }
+  lines.push('※ Gemini の利用枠は Claude の利用枠と別物だ。Claude の消費・100%相当の推定には含めていない。')
+  return lines.join('\n')
+}
+
+async function claudeWindowCost($: EngineInterface, limit: number, period: Period): Promise<string> {
   let windows: Bucket[]
   try {
     const r = await search(
@@ -444,17 +542,8 @@ export async function rateLimitWindowCost($: EngineInterface, limit: number, per
       RATE_LIMIT_INDEX,
       {
         size: 0,
-        aggs: {
-          windows: {
-            terms: { field: 'seven_day.resets_at', size: limit, order: { _key: 'desc' } },
-            aggs: {
-              max_used: { max: { field: 'seven_day.used_percentage' } },
-              min_used: { min: { field: 'seven_day.used_percentage' } },
-              first_seen: { min: { field: '@timestamp' } },
-              last_seen: { max: { field: '@timestamp' } },
-            },
-          },
-        },
+        query: rateLimitsOf('claude-code'),
+        aggs: { windows: windowsAgg(limit) },
       },
       period,
     )

@@ -10,7 +10,7 @@ export async function startInternalSearch($: EngineInterface, attended: boolean)
   await $.tool.register({
     name: INTERNAL_SEARCH.split('__').at(-1) ?? INTERNAL_SEARCH,
     description:
-      '資料（GitHub・Google・過去の実装計画・過去の会話と、他のプラグインが足した検索先）を検索語でまとめて探し、タイトル・URL・抜粋を返す。判断・質問・回答・着手の前に呼び、当たった資料は全文読め。',
+      '資料（GitHub・Google・過去の会話と、他のプラグインが足した検索先）を検索語でまとめて探し、タイトル・URL・抜粋を返す。手元の資料が要るときに呼び、当たった資料は全文読め。',
     inputSchema: {
       type: 'object',
       required: ['keywords'],

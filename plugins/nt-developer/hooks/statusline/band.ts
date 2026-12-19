@@ -17,7 +17,6 @@ export type Projected = RateLimit & { projected?: number }
 
 export type Links = {
   appUrl?: string
-  issue?: { number: string; url?: string; title?: string }
   pr?: { number: string; url?: string; title?: string }
 }
 
@@ -64,7 +63,6 @@ function sessionItem(input: BandInput): Item {
 
 const LINK_TEXT: Record<PanelLinkKind, (link: PanelLink) => string> = {
   app: () => '🌐 ローカル',
-  issue: link => `📌 Issue ${link.label ?? ''}`,
   pr: link => `🔀 PR ${link.label ?? ''}`,
 }
 

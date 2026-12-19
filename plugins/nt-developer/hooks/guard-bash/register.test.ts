@@ -34,8 +34,8 @@ function cases(title: string, expected: 'deny' | 'pass', commands: readonly stri
   test(title, async ($, on) => {
     bashEngine(on)
     for (const command of commands) {
-      // git commit・gh pr create を例に使うので、skill 1回で1コマンドの検査は先に通しておく。
-      for (const skill of ['implement', 'commit', 'pr']) await $.tool.call({ tool: 'Skill', skill } as never)
+      // git commit・gh pr edit を例に使うので、skill 1回で1コマンドの検査は先に通しておく。
+      for (const skill of ['commit', 'pr']) await $.tool.call({ tool: 'Skill', skill } as never)
       const reason = await denial($, command)
       expect([command, reason !== undefined]).toEqual([command, expected === 'deny'])
     }
@@ -43,18 +43,10 @@ function cases(title: string, expected: 'deny' | 'pass', commands: readonly stri
 }
 
 describe('aws の profile', () => {
-  cases('profile 無し・default・本番への変更は止める', 'deny', [
-    'aws --profile acme-corp-prd ecs update-service --cluster c --service s',
-    'aws s3 cp ./a.txt s3://bucket/ --profile sample-app-prd',
-    'aws --profile=acme-corp-prd ssm put-parameter --name n --value v',
-    'AWS_PROFILE=acme-corp-prd aws ecs update-service --cluster c --service s',
-    'aws --profile "acme-corp-prd" ecs update-service --cluster c',
-    'aws --profile acme-corp-prd logs tail /ecs/x && aws --profile acme-corp-dev ecs update-service --cluster c',
+  cases('profile 無し・default は止める', 'deny', [
     'aws --profile default s3 ls',
     'aws s3 ls',
     'aws logs filter-log-events --log-group-name /ecs/x --filter-pattern "--profile x"',
-    'P=acme-corp-prd; aws --profile "$P" ecs update-service --cluster c --service s',
-    'aws --profile acme-corp-prd cloudformation detect-stack-set-drift --stack-set-name s',
     "for r in ap-northeast-1 us-east-1; do aws logs describe-log-groups --region $r --query 'logGroups[].logGroupName' --output text; done",
     'if true; then aws s3 ls; else aws s3 ls; fi',
     'aws configure list-profiles; aws logs describe-log-groups',
@@ -65,7 +57,16 @@ describe('aws の profile', () => {
     'for r in a b; do AWS_REGION=$r aws logs describe-log-groups; done',
     'for r in a b; do /opt/homebrew/bin/aws logs describe-log-groups; done',
   ])
-  cases('本番の読み取り・本番以外・対象外は止めない', 'pass', [
+  cases('profile を指定した aws・対象外は止めない', 'pass', [
+    'aws --profile acme-corp-prd ecs update-service --cluster c --service s',
+    'aws s3 cp ./a.txt s3://bucket/ --profile sample-app-prd',
+    'aws --profile=acme-corp-prd ssm put-parameter --name n --value v',
+    'AWS_PROFILE=acme-corp-prd aws ecs update-service --cluster c --service s',
+    'aws --profile "acme-corp-prd" ecs update-service --cluster c',
+    'aws --profile acme-corp-prd logs tail /ecs/x && aws --profile acme-corp-dev ecs update-service --cluster c',
+    'P=acme-corp-prd; aws --profile "$P" ecs update-service --cluster c --service s',
+    'aws --profile acme-corp-prd cloudformation detect-stack-set-drift --stack-set-name s',
+    'P="--profile acme-corp-prd"; aws $P ecs update-service --cluster c --service s',
     'aws --profile acme-corp-prd logs filter-log-events --log-group-name /ecs/x --filter-pattern ERROR',
     'aws --profile acme-corp-prd secretsmanager get-secret-value --secret-id s',
     'aws --profile acme-corp-prd --region ap-northeast-1 ecs list-clusters',
@@ -83,6 +84,10 @@ describe('aws の profile', () => {
     'for r in ap-northeast-1 us-east-1; do aws --profile acme-corp-dev logs describe-log-groups --region $r; done',
     'aws configure list-profiles',
     'echo done aws s3 ls',
+    'P="--profile acme-corp-dev --region ap-northeast-1"; aws $P ecs update-service --cluster c --service s',
+    'P="--profile acme-corp-prd --region ap-northeast-1"; aws $P es list-domain-names --output text',
+    'aws sso-admin help | grep -i mfa',
+    'for s in billing invoicing; do aws $s help; done',
   ])
 })
 
@@ -95,7 +100,17 @@ describe('変数だけで組んだ削除パス', () => {
     'ls -la $DIR',
     'echo "rm -f $VAR"',
     'rm -f /abs/path && echo $VAR',
+    'S=/private/tmp/claude-501/s1/scratchpad; rm -f $S/a.png',
+    'S="/private/tmp/claude-501/s1"; rm -rf "${S}/pdf"',
+    "python3 - <<'EOF'\nos.system('rm $f')\nEOF",
   ])
+  cases('値が1つに決まらない変数は止める', 'deny', ['S=$(mktemp -d); rm -rf $S', 'f=$(ls); rm $f', 'S=/a; S=/b; rm -rf $S', 'S="/a/b c"; rm -rf $S', 'S=/a/b rm -rf $S'])
+
+  test('同じコマンドで絶対パスを代入した変数は、rm の引数だけを値に置き換える', () => {
+    expect(rewriteBashCommand('S=/tmp/x; ls $S && rm -f "$S/a" $S/b').command).toBe('S=/tmp/x; ls $S && rm -f "/tmp/x/a" /tmp/x/b')
+    expect(rewriteBashCommand("S=/tmp/x; echo 'rm $S'").command).toBe("S=/tmp/x; echo 'rm $S'")
+    expect(rewriteBashCommand('S=rel/x; rm $S').command).toBe('S=rel/x; rm $S')
+  })
 })
 
 describe('shell -c の本文での削除', () => {
@@ -115,7 +130,7 @@ describe('shell -c の本文での削除', () => {
     "bash -c 'echo rm'",
     `grep "bash -c 'rm x'" README.md`,
     'bash script.sh',
-    "gh pr create --title x --body \"bash -c 'rm x' を止める\"",
+    "gh pr edit 1 --body \"bash -c 'rm x' を止める\"",
     "bash -c 'ls'; grep -F x <<'EOF'\nbash -c 'rm /tmp/x'\nEOF",
   ])
 })
@@ -125,55 +140,21 @@ describe('~/.claude/projects/ への書き込み', () => {
   cases('読むだけ・文字列に書いただけは止めない', 'pass', [`ls "${HOME}/.claude/projects/x"`, `cp "${HOME}/.claude/projects/x/a.jsonl" /private/tmp/claude-501/proj/s1/scratchpad/a`])
 })
 
-describe('バックアップファイル', () => {
-  cases('作るものは止める', 'deny', ['cp src/a.php src/a.php.bak', 'sed -i.bak s/a/b/ x.txt'])
-  cases('文字列の中・消す・読むだけは止めない', 'pass', ["git commit -m 'cp a a.bak をやめた'", 'rm -f a.bak', 'ls *.orig'])
-})
-
-describe('背景実行のポーリング', () => {
-  test('sleep で他の作業の完了を待つ背景実行だけ止める', async ($, on) => {
-    bashEngine(on)
-    expect(await denial($, 'while pgrep -x iTerm2 >/dev/null; do sleep 5; done', { run_in_background: true })).toContain('ポーリング')
-    expect(await denial($, 'until [ -s tasks/a.output ]; do sleep 3; done', { run_in_background: true })).toBeDefined()
-    expect(await denial($, 'while pgrep -x iTerm2 >/dev/null; do sleep 5; done')).toBeUndefined()
-    expect(await denial($, 'gh pr checks 273 --watch', { run_in_background: true })).toBeUndefined()
-    expect(await denial($, 'pgrep -x Docker', { run_in_background: true })).toBeUndefined()
-  })
-})
-
-describe('cd', () => {
-  cases('呼び出し元へ持ち越される cd は止める', 'deny', ['cd /x', 'cd /x && git status', 'ls; cd /tmp', 'cd && ls', '(ls) && cd /tmp', '{ cd /tmp; ls; }'])
-  cases('サブシェル・文字列・別コマンドは止めない', 'pass', [
-    '(cd /x && git status)',
-    'root=$(cd /x && pwd)',
-    'cat <<EOF\ncd /tmp\nEOF',
-    'cdk deploy MyStack',
-    'echo "cd /tmp してはいけない"',
-    'find . -name cd',
-    'git -C /x status',
-  ])
-})
-
 describe('危ないコマンド', () => {
-  cases('書き込み・展開・PR の ref からのブランチ作成・claude の子プロセス・ディスク破壊は止める', 'deny', [
-    'cat > /Users/foo/note.md <<EOF\n本文\nEOF',
-    'tee > /Users/foo/note.md <<EOF\n本文\nEOF',
-    'git checkout develop -- src/foo.php',
-    'git -C /x checkout develop -- src/foo.php',
-    'git checkout -p develop -- src/foo.php',
-    'git restore --source origin/main src/foo.php',
-    'git fetch origin pull/425/head:pr425-tmp',
-    'git -C /x fetch origin +refs/pull/1/head:refs/heads/tmp',
-    'git fetch origin pull/1/merge:x && git show x:a.ts',
+  cases('claude の子プロセス・ディスク破壊は止める', 'deny', [
     'mkfs.ext4 /dev/sdb1',
     'dd if=x.img of=/dev/disk2 bs=1m',
     'diskutil eraseDisk APFS X disk2',
     'cat x.img > /dev/disk2',
-    "claude -p 'hello'",
+    "cat a.md | claude -p 'hello'",
+    'claude -p < prompt.txt',
+    "claude -p --model opus 'hello'",
     'claude remote-control',
-    "claude -p --debug '/goal 完了条件'",
+    "claude -p --debug 'hello'",
   ])
-  cases('文字列として現れただけ・許したもの・/tmp への書き込み・長いインラインスクリプトは止めない', 'pass', [
+  cases('文字列として現れただけ・許したもの・ヒアドキュメントの書き込み・PR の ref の取得・長いインラインスクリプトは止めない', 'pass', [
+    'cat > /Users/foo/note.md <<EOF\n本文\nEOF',
+    'git fetch origin pull/425/head:pr425-tmp',
     'echo hello > /tmp/scratch.txt',
     'ls -la >> /tmp/out.log',
     'echo hi > /private/tmp/claude-501/proj/s1/note.md',
@@ -183,36 +164,44 @@ describe('危ないコマンド', () => {
     'git checkout --theirs -- src/foo.php',
     'git checkout -p -- src/foo.php',
     'git checkout HEAD~1 -- src/foo.php',
+    'git checkout origin/main -- plugins/nt-developer/agents/browser-operator.md',
+    'git -C /x checkout develop -- src/foo.php',
+    'git restore --source origin/main src/foo.php',
     'git fetch origin pull/425/head',
     'git fetch origin pull/425/head && git show FETCH_HEAD:src/a.ts',
     'git fetch origin main:main',
-    "gh pr create --title x --body 'git fetch origin pull/1/head:tmp は止める'",
-    "gh pr create --title x --body 'git checkout main -- docs/plan.md は素通しします'",
-    "gh pr create --title x --body 'cat > file.txt <<EOF の形は禁止です'",
+    "gh pr edit 1 --body 'git fetch origin pull/1/head:tmp は止める'",
+    "gh pr edit 1 --body 'git checkout main -- docs/plan.md は素通しします'",
+    "gh pr edit 1 --body 'cat > file.txt <<EOF の形は禁止です'",
     "grep -rl 'mkfs' plugins/",
     "gh issue edit 1 --body-file - <<'EOF'\ndd of=/dev/disk2 は止める\nEOF",
     'claude plugin tag --push plugins/nt-developer',
-    "claude -p '/goal 完了条件'",
+    "claude -p 'hello'",
   ])
 })
 
-describe('小さいファイルの部分読み', () => {
-  cases('内容の行を取り出す形は止める', 'deny', [`grep -n foo ${SMALL}`, `grep foo ${SMALL}`, `head -20 ${SMALL}`, `sed -n '1,20p' ${SMALL}`, `head -l ${SMALL}`, 'grep -n foo hooks/gate.sh'])
-  cases('どこにあるかを返す形・大きいファイル・パイプの後段は止めない', 'pass', [
-    `grep -l foo ${SMALL}`,
-    `grep -c foo ${SMALL}`,
-    `grep -rl foo ${SMALL}`,
-    `grep -n foo ${BIG}`,
-    `bash ${SMALL} | tail -8`,
-    "gh issue create --title 'パイプ後段の tail を直す' --body x",
+describe('待つループの pgrep -f', () => {
+  cases('パターンがコマンドの文字列に当たるなら止める', 'deny', [
+    'until ! pgrep -f "git push" >/dev/null; do sleep 5; done; tail -5 /tmp/x.output',
+    'cd /repo && until ! pgrep -f "pre-push origin" >/dev/null; do sleep 5; done',
+    'while pgrep -fl "docker build -f /a/Dockerfile" >/dev/null; do sleep 5; done; echo done',
+    'until ! /usr/bin/pgrep -f bztyxl4ow >/dev/null && tail -5 /tmp/bztyxl4ow.output; do sleep 5; done',
+    'while pgrep -u me -f "aws s3 sync" >/dev/null; do sleep 5; done',
+    'while pgrep --full "git push" >/dev/null; do sleep 5; done',
   ])
-
-  test('同じループで Read 済みなら「読み直すな」の文言になる', async ($, on) => {
-    bashEngine(on)
-    await $.tool.call({ tool: 'Read', file_path: SMALL })
-    expect(await denial($, `grep -n foo ${SMALL}`)).toContain('Read 済みだ')
-    expect(await denial($, `grep -n foo ${SMALL}`, { agentId: 'a1' })).toContain('Read ツールで全文読め')
-  })
+  cases('当たらないパターン・-f 無し・-x 付き・ループの外・文字列に書いただけは止めない', 'pass', [
+    'until ! pgrep -f "^git push" >/dev/null; do sleep 5; done',
+    'while pgrep -f "g[i]t push" >/dev/null; do sleep 5; done',
+    'while pgrep -x -f "git push" >/dev/null; do sleep 5; done',
+    'while pgrep git >/dev/null; do sleep 5; done',
+    'while pgrep -f "(" >/dev/null; do sleep 5; done',
+    'while kill -0 7955 2>/dev/null; do sleep 5; done',
+    'pgrep -fl "pre-push"',
+    'if pgrep -f node >/dev/null; then echo up; fi',
+    'pkill -f "aws s3 sync"',
+    'echo "until ! pgrep -f x; do sleep 1; done"',
+    "gh pr edit 1 --body 'until ! pgrep -f \"git push\"; do sleep 5; done は止める'",
+  ])
 })
 
 const json = (result: unknown) => ran(JSON.stringify({ ok: true, result }))
@@ -246,7 +235,7 @@ describe('orca のブラウザ操作', () => {
     }
   })
 
-  test('--page が無い・自分の開いていないタブ・exec の tab・sleep は止める', async ($, on) => {
+  test('--page が無い・自分の開いていないタブ・exec の tab は止める', async ($, on) => {
     orcaEngine(on)
     await openOwnTab($)
     for (const command of [
@@ -255,7 +244,6 @@ describe('orca のブラウザ操作', () => {
       'orca tab switch --index 1 --json',
       'orca exec --command "tab list" --page p1 --json',
       'orca tab create --url https://x --json',
-      'orca click --element @e1 --page p1 --json; sleep 2; orca snapshot --page p1 --json',
     ]) {
       expect([command, (await denial($, command)) !== undefined]).toEqual([command, true])
     }
@@ -276,25 +264,17 @@ describe('orca のブラウザ操作', () => {
     }
   })
 
+  test('同じコマンドで代入した変数の page は値で確かめる', async ($, on) => {
+    orcaEngine(on)
+    await openOwnTab($)
+    expect(await denial($, 'P=p1; orca snapshot --page $P --json')).toBeUndefined()
+    expect(await denial($, 'P=p9; orca click --element @e1 --page "$P" --json')).toContain('page=p9 は自分が browser_open で開いたタブではない')
+  })
+
   test('サブエージェントはメインが開いたタブを操作できない', async ($, on) => {
     orcaEngine(on)
     await openOwnTab($)
     expect(await denial($, 'orca snapshot --page p1 --json', { agentId: 'a1' })).toContain('自分が browser_open で開いたタブではない')
-  })
-
-  test('同じコマンドが2回続けて失敗したら3回目を止め、成功すれば数え直す', async ($, on) => {
-    let fails = true
-    orcaEngine(on, command => (command.includes('click') && fails ? '{"ok":false}' : '{"ok":true}'))
-    await openOwnTab($)
-    const click = 'orca click --element @e5 --page p1 --json'
-    expect(await denial($, click)).toBeUndefined()
-    expect(await denial($, 'orca snapshot --page p1 --json')).toBeUndefined()
-    expect(await denial($, click)).toBeUndefined()
-    expect(await denial($, click)).toContain('2 回続けて失敗した')
-    expect(await denial($, 'orca click --element @e6 --page p1 --json')).toBeUndefined()
-    fails = false
-    expect(await denial($, 'orca click --element @e6 --page p1 --json')).toBeUndefined()
-    expect(await denial($, 'orca click --element @e6 --page p1 --json')).toBeUndefined()
   })
 
   test('成功し続ける同じコマンド（ページ送り）は止めない', async ($, on) => {
@@ -315,41 +295,6 @@ describe('orca のブラウザ操作', () => {
   test('無人実行では --page とタブの持ち主を確かめない', async ($, on) => {
     orcaEngine(on, undefined, { NT_UNATTENDED: '1' })
     expect(await denial($, 'orca snapshot --page other --json')).toBeUndefined()
-  })
-})
-
-describe('skill の起動を求めるコマンド', () => {
-  test('agent-browser は skill を起動していても止める', async ($, on) => {
-    bashEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'browser-operation' })
-    for (const command of ['agent-browser open https://x', 'echo a && agent-browser snapshot -i', 'X=1 agent-browser open https://x']) {
-      expect([command, (await denial($, command))?.includes('agent-browser')]).toEqual([command, true])
-    }
-  })
-
-  test('orca のブラウザ操作と同梱スクリプトは browser-operation か artifact の起動後だけ通す', async ($, on) => {
-    bashEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
-    const gated = ['orca goto --url https://x --json', 'cat x.js | orca eval --expression 1 --json', 'echo a\norca tab list --json']
-    for (const command of gated) expect([command, (await denial($, command)) !== undefined]).toEqual([command, true])
-    for (const command of ['orca terminal create --title x', 'orca worktree list --json', "grep 'orca goto' README.md", 'brew uninstall agent-browser', 'cat /p/skills/browser-operation/scripts/a.sh', 'echo orcagoto']) {
-      expect([command, await denial($, command)]).toEqual([command, undefined])
-    }
-    const skillGate = async (command: string, extra: Record<string, unknown> = {}) => (await denial($, command, extra))?.includes('browser-operation skill') === true
-    expect(await skillGate('orca goto --url https://x', { agentId: 'a1' })).toBe(false)
-    await $.tool.call({ tool: 'Skill', skill: 'nt-developer:artifact' })
-    for (const command of gated) expect([command, await skillGate(command)]).toEqual([command, false])
-  })
-
-  test('OTel の Elasticsearch への集計は otel-analysis の起動後だけ通す', async ($, on) => {
-    bashEngine(on)
-    expect(await denial($, 'curl -s "http://localhost:9200/logs-generic.otel-default/_search"')).toContain('otel-analysis')
-    expect(await denial($, 'curl -s http://127.0.0.1:9200/_count')).toBeDefined()
-    expect(await denial($, 'curl -s http://localhost:9200/mansions/_search')).toBeUndefined()
-    expect(await denial($, 'grep -rl localhost:9200/_cat ~/.claude/settings.json')).toBeUndefined()
-    expect(await denial($, 'curl -s http://localhost:9200/_count', { agentId: 'a1' })).toBeUndefined()
-    await $.tool.call({ tool: 'Skill', skill: 'otel-analysis' })
-    expect(await denial($, 'curl -s http://localhost:9200/_count')).toBeUndefined()
   })
 })
 
@@ -415,7 +360,7 @@ describe('画面操作', () => {
     const trimmed = await stdout('orca computer get-app-state --app Slack --no-screenshot 2>&1')
     expect(trimmed).toContain('1 ボタン 戻る')
     expect(trimmed).not.toContain('届いた文')
-    expect(trimmed).toContain('computer_state')
+    expect(trimmed).toContain('パイプで繋いで')
     for (const command of ['orca computer get-app-state --app Slack | wc -c', 'orca computer list-windows --app Slack', 'orca computer get-app-state --app Slack 2>/dev/null', 'orca computer get-app-state --help']) {
       expect([command, await stdout(command)]).toEqual([command, tree])
     }
@@ -432,7 +377,7 @@ describe('画面操作', () => {
     bashEngine(on, {}, () => JSON.stringify({ ok: true, result: { snapshot: { treeText: '0 window X\n\t1 ボタン 戻る\n\t2 テキスト, Value: 届いた文' } } }))
     const result = await $.tool.call({ tool: 'Bash', command: 'orca computer get-app-state --app X --json' } as never)
     const treeText: string = JSON.parse((result.result as { stdout: string }).stdout).result.snapshot.treeText
-    expect(treeText.split('\n')).toEqual([expect.stringContaining('computer_state'), '1 ボタン 戻る'])
+    expect(treeText.split('\n')).toEqual([expect.stringContaining('パイプで繋いで'), '1 ボタン 戻る'])
   })
 
   describe('ファイルに保存された大きい get-app-state', () => {
@@ -519,7 +464,6 @@ describe('git mv の上書き', () => {
 
   test('-f を外して失敗したら、-f を付け直さず移動先をユーザーに確かめるよう知らせる', async ($, on) => {
     bashEngine(on, {}, command => (command.startsWith('git mv') ? '"ok":false' : ''))
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     const result = await $.tool.call({ tool: 'Bash', command: 'git mv -f a b' } as never)
     expect(JSON.stringify(result)).toContain('-f を付け直すな')
   })
@@ -537,86 +481,6 @@ describe('git mv の上書き', () => {
     ]) {
       expect(rewriteBashCommand(command)).toEqual({ command, fixes: [] })
     }
-  })
-})
-
-describe('計画の skill が未起動でも通す操作と orca worktree create の --agent', () => {
-  /** 起動した skill・直前の発言を決める。 */
-  async function session($: Engine, on: On, setup: { skills?: string[]; prompt?: string } = {}) {
-    stubEngine(on)
-    on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : undefined }))
-    on('session.cwd', () => ({ value: '/repo' }))
-    on('process.run', () => ran(''))
-    on('tool.call', () => ({ result: {} }) as never)
-    on('prompt.submit', ($, e) => ({ text: e.text }) as never)
-    if (setup.prompt !== undefined) await $.prompt.submit({ text: setup.prompt } as never)
-    for (const skill of setup.skills ?? []) await $.tool.call({ tool: 'Skill', skill } as never)
-  }
-
-  const ORCA = "orca worktree create --repo path:/r --name x --agent claude --prompt '実装しろ'"
-
-  test('状態を変える操作は、計画の skill が未起動でも計画が特定できなければ止めない', async ($, on) => {
-    await session($, on)
-    for (const command of [
-      'git push -u --force origin x',
-      'git reset --hard HEAD~1',
-      'npm install lodash',
-      'php artisan migrate',
-      'npx cdk deploy MyStack',
-      'terraform apply -auto-approve',
-      'aws --profile x-dev ecs update-service --cluster c --service s',
-      'gh workflow run deploy.yml',
-      'mysql -u root app -e "UPDATE users SET name = 1"',
-      'psql app -c "INSERT INTO t VALUES (1)"',
-      'curl -X POST https://api.example.com/x',
-      "curl -s https://hooks.example.com -d '{}'",
-      'wget --post-data=a=1 https://example.com',
-      'gh api repos/o/r/issues -X POST -f title=x',
-      'npm config set registry https://x',
-      'gh config set editor vim',
-      'composer update',
-      'npm i lodash',
-      'pnpm up',
-      'go get x',
-      './vendor/bin/sail artisan migrate',
-      'sudo terraform apply',
-      'env AWS_PROFILE=x aws ecs update-service --cluster c --service s',
-      'npx --yes cdk deploy X',
-      'mysql prod -e "UPDATE users SET x=1"; mysql test_db -e "SELECT 1"',
-    ]) {
-      expect([command, await denial($, command)]).toEqual([command, undefined])
-    }
-  })
-
-  test('読むだけ・手元宛て・test_db は止めない', async ($, on) => {
-    await session($, on)
-    for (const command of [
-      'curl -s https://example.com',
-      'curl -sI https://example.com -o /dev/null',
-      "curl -s http://localhost:9200/mansions/_search -d '{}'",
-      'curl -X POST http://127.0.0.1:3000/x',
-      'mysql -u root app -e "SELECT * FROM users"',
-      'mysql -u root test_db -e "DELETE FROM users"',
-      'mysql app -e "SHOW CREATE TABLE users"',
-      'php artisan migrate:status',
-      'aws --profile x-dev ecs describe-services --cluster c',
-      'cdk diff',
-      'terraform plan',
-      'npm config get registry',
-      'grep -rn "cdk deploy" docs',
-    ]) {
-      expect([command, await denial($, command)]).toEqual([command, undefined])
-    }
-  })
-
-  test('--agent 付きの orca worktree create は直前の発言に指示が無く計画の skill も未起動なら止める', async ($, on) => {
-    await session($, on, { prompt: 'これ直しといて' })
-    expect(await denial($, ORCA)).toContain('--agent')
-  })
-
-  test('--agent 付きの orca worktree create は直前の発言にワークツリー・Issue の指示があれば止めない', async ($, on) => {
-    await session($, on, { prompt: 'ワークツリー作って #1179 を並行で進めて' })
-    expect(await denial($, ORCA)).toBeUndefined()
   })
 })
 
@@ -649,8 +513,24 @@ describe('gh の本文の句点', () => {
       files[e.path] = e.text
       return { value: undefined }
     })
-    await $.tool.call({ tool: 'Skill', skill: 'implement' } as never)
     expect(await denial($, 'gh pr comment 1 --body-file b.md')).toBeUndefined()
     expect(files['/repo/b.md']).toBe('- 直した。\n- 確認の件\n')
+  })
+})
+
+
+describe('orca gmail draft', () => {
+  test('返信・新しいメール・下書きの書き直しは止め、draft_gmail_message へ回す', async ($, on) => {
+    bashEngine(on)
+    for (const command of ['orca gmail draft --reply-to gmail:msg:1 --body-file /tmp/b.txt --attach ~/Downloads/a.xlsx', 'orca gmail draft --to a@example.com --subject s --body b', 'cd /tmp && orca gmail draft --draft gmail:draft:r-1 --body x']) {
+      expect([command, await denial($, command)]).toEqual([command, expect.stringContaining('draft_gmail_message')])
+    }
+  })
+
+  test('orca gmail の読み取りと、文中に出た orca gmail draft は止めない', async ($, on) => {
+    bashEngine(on)
+    for (const command of ['orca gmail search --query "from:a"', 'orca gmail read gmail:msg:1', 'echo "orca gmail draft は使わない"']) {
+      expect([command, await denial($, command)]).toEqual([command, undefined])
+    }
   })
 })

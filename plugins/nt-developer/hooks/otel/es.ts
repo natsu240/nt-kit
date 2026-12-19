@@ -21,9 +21,24 @@ emit(c);
 export type Period = { from?: string; to?: string }
 export type EsBody = Record<string, unknown>
 
-/** 期間内のサブスクリプションの api_request を絞る条件。 */
+const ANTIGRAVITY_REQUEST = [{ term: { 'resource.attributes.service.name': 'antigravity' } }, { term: { 'resource.attributes.service.name.keyword': 'antigravity' } }]
+const ANTIGRAVITY_RATE_LIMIT = [{ term: { service: 'antigravity' } }, { term: { 'service.keyword': 'antigravity' } }]
+
+/** 期間内の Claude の api_request を絞る条件。Antigravity の api_request は Claude の利用枠を使わないので除く。 */
 export function subscriptionRequests(range: EsBody): EsBody {
-  return { bool: { filter: [{ term: { event_name: 'api_request' } }, { range: { '@timestamp': range } }] } }
+  return { bool: { filter: [{ term: { event_name: 'api_request' } }, { range: { '@timestamp': range } }], must_not: ANTIGRAVITY_REQUEST } }
+}
+
+/** 期間内の Antigravity の api_request を絞る条件。 */
+export function antigravityRequests(range: EsBody): EsBody {
+  return { bool: { filter: [{ term: { event_name: 'api_request' } }, { range: { '@timestamp': range } }, { bool: { should: ANTIGRAVITY_REQUEST, minimum_should_match: 1 } }] } }
+}
+
+export type RateLimitService = 'claude-code' | 'antigravity'
+
+/** claude-rate-limits のうち、その service の記録を絞る条件。service が無い記録は Claude Code のもの。 */
+export function rateLimitsOf(service: RateLimitService): EsBody {
+  return service === 'antigravity' ? { bool: { should: ANTIGRAVITY_RATE_LIMIT, minimum_should_match: 1 } } : { bool: { must_not: ANTIGRAVITY_RATE_LIMIT } }
 }
 
 /** 検索の本文の cost_usd を公式単価へ補正した値に置き換え、期間を渡されたら条件を足す。検索でない本文（PIT を閉じる等）には期間を渡すな。 */

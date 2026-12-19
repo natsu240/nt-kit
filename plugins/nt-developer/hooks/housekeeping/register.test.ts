@@ -34,7 +34,6 @@ describe('セッション開始時の掃除', () => {
     expect(calls).toContain('find /home/u -maxdepth 1 -type f -name .claude.json.tmp.* -mmin +10 -print -delete')
     expect(calls.some(c => c.startsWith('find /private/tmp/claude-501 -mindepth 2'))).toBe(true)
     expect(calls).toContain('find /home/u/.claude/nt-developer/statusline -maxdepth 1 -type f -name *.json -mtime +6 -delete')
-    expect(calls).toContain('find /home/u/.claude/state/deep-review -mindepth 3 -maxdepth 3 -type d -path */media/* -mtime +7 -exec rm -rf {} +')
   })
 
   test('対話の無い起動では動かさない', async ($, on) => {

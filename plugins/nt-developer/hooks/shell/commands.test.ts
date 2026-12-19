@@ -5,7 +5,6 @@ import { effectiveCwd } from './effective-cwd'
 import { gitCommandCategory } from './git-category'
 import { bodyFilePaths, isBranchCreateCommand, isGhPrPostCommand } from './patterns'
 import { branchNameOf, normalizePath } from './repo'
-import { isStateChangeCommand, writeTargetTokens } from './state-change'
 import { stripQuoted } from './strip'
 
 describe('gh pr merge', () => {
@@ -72,24 +71,6 @@ describe('ブランチの作成・PR への投稿', () => {
   })
 })
 
-describe('状態を変えるコマンド', () => {
-  test('書き込みを拾う', () => {
-    for (const c of ['rm a', 'git push', 'echo x > a.txt', 'sed -i s/a/b/ f', 'bash -c "rm -rf x"', 'git stash pop', 'gh -R o/r issue close 1', 'python3 <<EOF\nx\nEOF']) {
-      expect([c, isStateChangeCommand(c)]).toEqual([c, true])
-    }
-  })
-
-  test('読み取りと捨てる書き込みは拾わない', () => {
-    for (const c of ['ls', 'grep -ln x docs/rm.md', 'git status', 'cat a 2>/dev/null', 'git stash list', 'echo "rm -rf /"', 'cmd 2>&1']) {
-      expect([c, isStateChangeCommand(c)]).toEqual([c, false])
-    }
-  })
-
-  test('書き込み先の語を拾う', () => {
-    expect(writeTargetTokens('cat a > /tmp/x; cp a b /r/c; ls /r')).toEqual(['/tmp/x', '/r/c'])
-  })
-})
-
 describe('実効の作業ディレクトリ', () => {
   test('書き込み系 git の場所、無ければ最初の cd・git -C の先、それも無ければ cwd', async () => {
     const dirs = new Set(['/r', '/r/wt', '/other'])
@@ -99,6 +80,7 @@ describe('実効の作業ディレクトリ', () => {
     expect(await effectiveCwd($, 'git -C /other status', '/r')).toBe('/other')
     expect(await effectiveCwd($, 'cd /missing && git push', '/r')).toBe('/r')
     expect(await effectiveCwd($, 'ls', '/r')).toBe('/r')
+    expect(await effectiveCwd($, 'cd /other && gh pr merge 1 --merge', '/r')).toBe('/other')
   })
 
   test('パスの .. と . を畳む', () => {

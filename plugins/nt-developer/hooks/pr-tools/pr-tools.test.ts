@@ -1,8 +1,8 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import { memoryFs, ran, stubEngine, stubRepo } from '../testing'
-import { awaitingApproval, ciGuide, judgeRollup, ruleOnlyApproval } from './ci'
-import { captureSection, mdGrowthNote, mdTotals, planTickets, withTickets } from './create'
+import { awaitingApproval, ciGuide, judgeRollup, ruleOnlyApproval, triggersOnPullRequest } from './ci'
+import { mdGrowthNote, mdTotals, withTickets } from './create'
 import { envKeys } from './prepare'
 
 describe('CI の結果', () => {
@@ -27,38 +27,56 @@ describe('CI の結果', () => {
     expect(judgeRollup([run('CANCELLED', '2026-12-02T09:44:31+09:00'), run('SUCCESS', '2026-12-02T09:44:38+09:00', 'CI')])?.result).toBe('Failed')
   })
 
+  test('workflow の on の文字列・配列・マップから pull_request / pull_request_target を見つける', () => {
+    expect(triggersOnPullRequest('name: CI\non: pull_request\njobs: {}\n')).toBe(true)
+    expect(triggersOnPullRequest('on: [push, pull_request_target]\n')).toBe(true)
+    expect(triggersOnPullRequest('"on":\n  pull_request:\n    branches: [main]\njobs:\n  pull_request:\n')).toBe(true)
+    expect(triggersOnPullRequest('on:\n  - push\n  - pull_request\n')).toBe(true)
+    expect(triggersOnPullRequest('on: {pull_request: {branches: [main]}}\n')).toBe(true)
+    expect(triggersOnPullRequest('on: push\njobs:\n  pull_request:\n    runs-on: ubuntu-latest\n')).toBe(false)
+    expect(triggersOnPullRequest('on:\n  push:\n    branches: [main]\n  # pull_request:\n  workflow_dispatch:\n  schedule:\n    - cron: "0 0 * * *"\n')).toBe(false)
+    expect(triggersOnPullRequest('on:\n  workflow_run:\n    workflows: [pull_request]\n')).toBe(false)
+  })
+
   test('失敗と時間切れではマージさせない', () => {
     expect(ciGuide(1, { result: 'Failed', pendingStatuses: [] })).toContain('マージするな')
     expect(ciGuide(1, { result: 'Timeout', pendingStatuses: [] })).toContain('まだ終わっていない')
     expect(ciGuide(1, { result: 'Passed', pendingStatuses: ['deploy'] })).toContain('deploy')
   })
 
-  test('人への依頼の項目も、ツールで実行できるなら自分で実行させる', () => {
+  test('CI が通ったら、動作確認を済ませて Ready にしてからマージさせる', () => {
     const guide = ciGuide(1, { result: 'Passed', pendingStatuses: [] })
-    expect(guide).toContain('人への依頼として書かれた項目も、MCP は ToolSearch で、CLI は `command -v` で探して実行できるなら自分で実行しろ')
-    expect(guide).not.toContain('人への依頼として書かれた項目は実行せず')
+    expect(guide).toContain('「動作確認内容」')
+    expect(guide).toContain('gh pr ready')
   })
 
   test('Approve 待ちの PR は CI が通ってもマージを案内せず、Approve 後に待ち直させる', () => {
     const guide = ciGuide(1, { result: 'Passed', pendingStatuses: ['deploy'] }, true)
     expect(guide).toContain('Approve が付くまでマージするな')
     expect(guide).toContain('mcp__nt-developer__ci_wait')
-    expect(guide).not.toContain('mcp__nt-developer__pr_merge')
-    expect(ciGuide(1, { result: 'Passed', pendingStatuses: [] }, false)).toContain('mcp__nt-developer__pr_merge（pr: 1）')
+    expect(guide).not.toContain('gh pr merge')
+    expect(ciGuide(1, { result: 'Passed', pendingStatuses: [] }, false)).toContain('gh pr merge 1 --merge')
   })
 
-  test('Approve が必須のリポジトリと、reviewer が付いて Approve がまだ無い PR を Approve 待ちにする', () => {
+  test('reviewDecision が Approve 必須・変更要求のときと、他人が変更を求めているときだけ Approve 待ちにする', () => {
     const me = { login: 'me' }
     expect(awaitingApproval({ author: me, reviewDecision: 'REVIEW_REQUIRED' })).toBe(true)
     expect(awaitingApproval({ author: me, reviewDecision: 'CHANGES_REQUESTED' })).toBe(true)
-    expect(awaitingApproval({ author: me, reviewDecision: '', reviewRequests: [{ login: 'reviewer-a' }], latestReviews: [] })).toBe(true)
-    expect(awaitingApproval({ author: me, reviewDecision: '', reviewRequests: [], latestReviews: [{ author: { login: 'reviewer-a' }, state: 'COMMENTED' }] })).toBe(true)
+    expect(awaitingApproval({ author: me, reviewDecision: '', reviewRequests: [], latestReviews: [{ author: { login: 'reviewer-a' }, state: 'CHANGES_REQUESTED' }] })).toBe(true)
+    expect(awaitingApproval({ author: me, reviewDecision: '', reviewRequests: [], latestReviews: [{ author: { login: 'reviewer-a' }, state: 'COMMENTED' }] })).toBe(false)
     expect(awaitingApproval({ author: me, reviewDecision: '', reviewRequests: [], latestReviews: [{ author: { login: 'reviewer-a' }, state: 'APPROVED' }] })).toBe(false)
     expect(awaitingApproval({ author: me, reviewDecision: 'APPROVED', reviewRequests: [{ login: 'reviewer-a' }] })).toBe(false)
   })
 
+  test('CODEOWNERS の依頼だけ付いていて reviewDecision が空なら待たせない', () => {
+    const view = { author: { login: 'me' }, reviewDecision: '', reviewRequests: [{ login: 'reviewer-b' }, { login: 'team-reviewers' }], latestReviews: [] }
+    expect(awaitingApproval(view)).toBe(false)
+    expect(awaitingApproval(view, true)).toBe(false)
+  })
+
   test('reviewer も自分以外のレビューも無い PR は待たせない', () => {
     expect(awaitingApproval({ author: { login: 'me' }, reviewDecision: null, reviewRequests: [], latestReviews: [{ author: { login: 'me' }, state: 'COMMENTED' }] })).toBe(false)
+    expect(awaitingApproval({ author: { login: 'me' }, reviewDecision: null, reviewRequests: [], latestReviews: [{ author: { login: 'me' }, state: 'CHANGES_REQUESTED' }] })).toBe(false)
   })
 
   test('merge.admin なら Approve 必須のルールだけが残る PR を待たせず、reviewer 付きは待たせる', () => {
@@ -86,7 +104,7 @@ describe('CI の結果', () => {
       return ran('')
     })
     const result = await $.tool.call({ tool: 'mcp__nt-developer__ci_wait', pr: 7 } as never)
-    expect(String(result.result)).toContain('mcp__nt-developer__pr_merge（pr: 7）')
+    expect(String(result.result)).toContain('gh pr merge 7 --merge')
     expect(String(result.result)).not.toContain('Approve が付くまでマージするな')
   })
 
@@ -114,6 +132,80 @@ describe('CI の結果', () => {
     expect(prompts.at(-1)).toContain('マージせず mcp__nt-developer__ci_wait（pr: 7）で待ち直せ')
   })
 
+  test('PR で動かない workflow だけなら、チェックの出現を待たずに NoChecks を返す', async ($, on) => {
+    stubEngine(on)
+    on('env.get', ($, e) => ({ value: e.name === 'NT_UNATTENDED' ? '1' : undefined }))
+    on('session.cwd', () => ({ value: '/repo' }))
+    memoryFs(on, new Map([['/repo/.github/workflows/deploy.yml', 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n']]))
+    const checks: string[] = []
+    on('process.run', ($, e) => {
+      const argv = e.argv.join(' ')
+      if (argv.includes('--show-toplevel')) return ran('/repo\n')
+      if (argv.includes('pr checks')) {
+        checks.push(argv)
+        return ran('no checks reported')
+      }
+      if (argv.includes('reviewRequests')) return ran(JSON.stringify({ author: { login: 'me' }, reviewDecision: '', reviewRequests: [], latestReviews: [] }))
+      return ran('')
+    })
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__ci_wait', pr: 7 } as never)
+    expect(String(result.result)).toContain('GitHub 上のチェックが1つも無い')
+    expect(String(result.result)).toContain('手元の git hook')
+    expect(String(result.result)).not.toContain('CI が無い')
+    expect(checks).toHaveLength(1)
+  })
+
+  /** CI の無い候補のリポジトリで ci_wait を呼び、返した文・届いた入力・待った回数を返す。rules・protection・checks で base の必須チェックと今のチェックを差し替える。 */
+  async function waitWithoutWorkflows($: Engine, on: On, gh: { rules?: string; protection?: string; checks?: string } = {}) {
+    stubEngine(on)
+    const clock = mock.clock(on)
+    on('env.get', () => ({ value: undefined }))
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('fs.list', () => ({ value: [] }))
+    const sleeps: string[] = []
+    on('process.run', ($, e) => {
+      const argv = e.argv.join(' ')
+      if (argv.includes('--show-toplevel')) return ran('/repo\n')
+      if (argv.startsWith('sleep')) sleeps.push(argv)
+      if (argv.includes('baseRefName')) return ran('staging\n')
+      if (argv.includes('rules/branches/staging')) return ran(gh.rules ?? '[{"type":"deletion"}]')
+      if (argv.includes('repos/{owner}/{repo}/branches/staging')) return ran(gh.protection ?? JSON.stringify({ protection: { enabled: false, required_status_checks: { contexts: [], checks: [] } } }))
+      if (argv.includes('pr checks')) return ran(gh.checks ?? 'no checks reported')
+      if (argv.includes('reviewRequests')) return ran(JSON.stringify({ author: { login: 'me' }, reviewDecision: '', reviewRequests: [], latestReviews: [] }))
+      return ran('')
+    })
+    const prompts: string[] = []
+    on('prompt.submit', ($, e) => {
+      prompts.push(e.text)
+      return { text: e.text } as never
+    })
+    const result = String((await $.tool.call({ tool: 'mcp__nt-developer__ci_wait', pr: 7 } as never)).result)
+    await clock.advance(1)
+
+    return { result, prompts, sleeps }
+  }
+
+  test('PR で動く workflow も base の必須チェックも今のチェックも無ければ、裏で待たずにその場でマージを案内する', async ($, on) => {
+    const { result, prompts, sleeps } = await waitWithoutWorkflows($, on)
+    expect(result).toContain('GitHub 上のチェックが1つも無い')
+    expect(result).toContain('gh pr merge 7 --merge')
+    expect(result).not.toContain('裏で待ち始めた')
+    expect(prompts).toHaveLength(0)
+    expect(sleeps).toHaveLength(0)
+  })
+
+  const waited = {
+    'base の ruleset に必須チェックがある': { rules: JSON.stringify([{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test' }] } }]) },
+    'base の旧来のブランチ保護に必須チェックがある': { protection: JSON.stringify({ protection: { required_status_checks: { contexts: ['test'], checks: [] } } }) },
+    'base の ruleset を読めない': { rules: 'Not Found' },
+    'PR にチェックが付いている': { checks: 'test\tpending\t0\thttps://example.com' },
+  }
+  for (const [name, gh] of Object.entries(waited)) {
+    test(`PR で動く workflow が無くても、${name}なら裏で待つ`, async ($, on) => {
+      expect((await waitWithoutWorkflows($, on, gh)).result).toContain('裏で待ち始めた')
+    })
+  }
+
   test('ci_wait は PR のレビューの状態を引き、Approve 待ちならマージを案内しない', async ($, on) => {
     stubEngine(on)
     on('env.get', ($, e) => ({ value: e.name === 'NT_UNATTENDED' ? '1' : undefined }))
@@ -123,12 +215,12 @@ describe('CI の結果', () => {
       const argv = e.argv.join(' ')
       if (argv.includes('--show-toplevel')) return ran('/repo\n')
       if (argv.includes('pr checks')) return ran('no checks reported')
-      if (argv.includes('reviewRequests')) return ran(JSON.stringify({ author: { login: 'me' }, reviewDecision: '', reviewRequests: [{ login: 'reviewer-a' }], latestReviews: [] }))
+      if (argv.includes('reviewRequests')) return ran(JSON.stringify({ author: { login: 'me' }, reviewDecision: 'REVIEW_REQUIRED', reviewRequests: [{ login: 'reviewer-a' }], latestReviews: [] }))
       return ran('')
     })
     const result = await $.tool.call({ tool: 'mcp__nt-developer__ci_wait', pr: 7 } as never)
     expect(String(result.result)).toContain('Approve が付くまでマージするな')
-    expect(String(result.result)).not.toContain('mcp__nt-developer__pr_merge')
+    expect(String(result.result)).not.toContain('gh pr merge')
   })
 })
 
@@ -275,6 +367,11 @@ describe('PR の編集', () => {
       return ran('')
     })
     on('tool.call', { tool: 'Skill' }, () => ({ result: '' }) as never)
+    on('command.list', () => ({ value: [{ name: 'nt-developer:pr', description: '', source: 'plugin', plugin: 'nt-developer' }] }))
+    on('command.run', () => ({ text: '' }))
+    const reviewers = (input.reviewers as string[] | undefined) ?? []
+    const args = `5${reviewers.length === 0 ? '' : ` --reviewer ${reviewers.join(',')}`}`
+    await $.command.run({ command: 'nt-developer:pr', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
     const r = await $.tool.call({ tool: 'mcp__nt-developer__pr_prepare', pr: 5, ...input } as never)
 
@@ -337,6 +434,9 @@ describe('比較元をワークツリーの元ブランチから決める', () =
   })
 })
 
+/** Ready で作る PR に要る節。tickets は対象チケット節の本文。 */
+const sections = (tickets = 'x') => ['変更概要', '変更理由', '設計の判断', '動作確認内容', '影響範囲', 'マージ後にやること'].map(h => `## ${h}\n\nx\n`).join('\n') + `\n## 対象チケット\n\n${tickets}\n`
+
 describe('PR の作成', () => {
   test('本文に他リポジトリの参照があれば、push も作成もせずに止める', async ($, on) => {
     stubEngine(on)
@@ -352,7 +452,7 @@ describe('PR の作成', () => {
     })
     on('tool.call', () => ({ result: '' }) as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: 'other/repo#3 を参照', base: 'main' } as never)
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: `${sections()}\nother/repo#3 を参照`, base: 'main' } as never)
     expect(String(result.result)).toContain('他リポジトリ')
     expect(runs.some(r => r.includes(' push ') || r.includes('pr create'))).toBe(false)
   })
@@ -375,7 +475,7 @@ describe('PR の作成', () => {
     })
     on('tool.call', () => ({ result: '' }) as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    const create = (path: string) => $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: `![前](${path})`, base: 'main', attach: ['/s/before-01.png#前'] } as never)
+    const create = (path: string) => $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: `${sections()}\n![前](${path})`, base: 'main', attach: ['/s/before-01.png#前'] } as never)
     expect(String((await create('before-01.png')).result)).toContain('何も書いていない')
     expect(runs.some(r => r.includes(' push ') || r.includes('pr create'))).toBe(false)
     await create('/s/before-01.png')
@@ -405,7 +505,7 @@ describe('PR の作成', () => {
     })
     on('tool.call', () => ({ result: '' }) as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '本文', base: 'main', issues } as never)
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: sections(), base: 'main', issues } as never)
     return { message: String(result.result), mutations: runs.filter(r => r.startsWith('gh api graphql')).length }
   }
 
@@ -448,7 +548,7 @@ describe('PR の作成', () => {
     })
     on('tool.call', () => ({ result: '' }) as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '本文', base: 'main' } as never)
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: sections(), base: 'main' } as never)
     expect(sets).toHaveLength(1)
     expect(sets[0]).toContain('status=R')
     expect(String(result.result)).toContain('Issue #5 の状態を In review にした')
@@ -471,8 +571,9 @@ describe('PR 本文の対象チケット', () => {
     expect(withTickets('## 対象チケット\n\n- [#55 別](https://github.com/o/r/issues/55)', [own])).toBe('## 対象チケット\n\n- [#55 別](https://github.com/o/r/issues/55)\n- [#5 計画](https://github.com/o/r/issues/5)')
   })
 
-  test('節が無ければ本文の末尾に節を足し、入れる Issue が無ければ変えない', () => {
+  test('節が無ければ後に並ぶ節の前か本文の末尾に節を足し、入れる Issue が無ければ変えない', () => {
     expect(withTickets('## 変更概要\n\nA\n', [own])).toBe('## 変更概要\n\nA\n\n## 対象チケット\n\n- [#5 計画](https://github.com/o/r/issues/5)\n')
+    expect(withTickets('## 影響範囲\n\nA\n\n## マージ後にやること\n\n- [ ] B\n', [own])).toBe('## 影響範囲\n\nA\n\n## 対象チケット\n\n- [#5 計画](https://github.com/o/r/issues/5)\n\n## マージ後にやること\n\n- [ ] B\n')
     expect(withTickets('## 対象チケット\n\nなし（チケットの無い作業）\n', [])).toBe('## 対象チケット\n\nなし（チケットの無い作業）\n')
   })
 
@@ -493,39 +594,18 @@ describe('PR 本文の対象チケット', () => {
     })
     on('tool.call', () => ({ result: '' }) as never)
     await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
-    await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '## 対象チケット\n\nなし（チケットの無い作業）\n', base: 'main' } as never)
+    await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: sections('なし（チケットの無い作業）'), base: 'main' } as never)
     expect(files.get('/home/u/.claude/state/pr-create/1.md')).toContain('- [#5 計画](https://github.com/o/r/issues/5)')
     expect(files.get('/home/u/.claude/state/pr-create/1.md')).not.toContain('なし')
   })
 })
 
-describe('計画から作る PR 本文の節', () => {
-  const PLAN = [
-    '## 画面テスト結果',
-    '',
-    '| 場所と操作 | 変更前 | 変更後 | 違い |',
-    '|---|---|---|---|',
-    '| 一覧を開く | ![前](https://x/a.png) | ![後](https://x/b.png) |  |',
-    '',
-    '## 参照',
-    '',
-    '- **チケット（Linear）**: [AB-1 直す](https://linear.app/t/AB-1)（付記）',
-    '- **元にした仕様**: [仕様](https://example.com/spec)',
-  ].join('\n')
-
-  test('参照節のチケットのリンクだけを拾い、対象チケット節に無ければ足す', () => {
-    const tickets = planTickets(PLAN)
-    expect(tickets).toEqual([{ url: 'https://linear.app/t/AB-1', line: '- [AB-1 直す](https://linear.app/t/AB-1)' }])
-    expect(withTickets('## 対象チケット\n\nなし（無い）\n', tickets)).toContain('- [AB-1 直す](https://linear.app/t/AB-1)')
-    expect(withTickets('## 対象チケット\n\n- [AB-1](https://linear.app/t/AB-1)\n', tickets)).not.toContain('AB-1 直す')
+describe('対象チケット節', () => {
+  test('チケットのリンクを対象チケット節に無ければ足し、あれば足さない', () => {
+    const tickets = [{ url: 'https://example.com/t/AB-1', line: '- [AB-1 直す](https://example.com/t/AB-1)' }]
+    expect(withTickets('## 対象チケット\n\nなし（無い）\n', tickets)).toContain('- [AB-1 直す](https://example.com/t/AB-1)')
+    expect(withTickets('## 対象チケット\n\n- [AB-1](https://example.com/t/AB-1)\n', tickets)).not.toContain('AB-1 直す')
   })
-
-  test('画面テスト結果の表から、番号付きの前後の表を畳んだ節を作る', () => {
-    expect(captureSection(PLAN)).toContain('<summary>実装前後のキャプチャ（1 件）</summary>')
-    expect(captureSection(PLAN)).toContain('| 1 | 一覧を開く | ![前](https://x/a.png) | ![後](https://x/b.png) |')
-    expect(captureSection('## 参照\n')).toBeUndefined()
-  })
-
 })
 
 describe('PR で増えた md の知らせ', () => {
@@ -549,5 +629,49 @@ describe('PR で増えた md の知らせ', () => {
 
   test('どの区分も増えていなければ知らせない', () => {
     expect(mdGrowthNote({ always: 100, other: 500 }, { always: 100, other: 450 })).toBeUndefined()
+  })
+})
+
+describe('Draft の PR', () => {
+  test('節が揃っていなくても作り、コミットが無ければ空のコミットを積んでから push する', async ($, on) => {
+    stubEngine(on)
+    const runs: string[] = []
+    on('env.get', ($, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('clock.now', () => ({ value: 1 }))
+    on('fs.write', () => ({ value: undefined }))
+    on('process.run', ($, e) => {
+      const argv = e.argv.join(' ')
+      runs.push(argv)
+      if (argv.includes('--show-toplevel')) return ran('/repo\n')
+      if (argv.includes('symbolic-ref')) return ran('feat-x\n')
+      if (argv.includes('rev-list --count')) return ran('0\n')
+      if (argv.includes('pr create')) return ran('https://example.com/pull/7\n')
+      return ran('')
+    })
+    on('tool.call', () => ({ result: '' }) as never)
+    await $.tool.call({ tool: 'Skill', skill: 'pr' } as never)
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '## 変更概要\n\nx\n', base: 'main', draft: true } as never)
+    expect(String(result.result)).toContain('references/body.md')
+    const empty = runs.findIndex(r => r.includes('commit --allow-empty'))
+    expect(empty).toBeGreaterThan(-1)
+    expect(empty).toBeLessThan(runs.findIndex(r => r.includes('push -u origin feat-x')))
+  })
+
+  test('Ready で作るときは要る節が欠けていれば作らない', async ($, on) => {
+    stubEngine(on)
+    const runs: string[] = []
+    on('env.get', ($, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('clock.now', () => ({ value: 1 }))
+    on('process.run', ($, e) => {
+      runs.push(e.argv.join(' '))
+      return e.argv.includes('--show-toplevel') ? ran('/repo\n') : ran('')
+    })
+    on('tool.call', () => ({ result: '' }) as never)
+    const result = await $.tool.call({ tool: 'mcp__nt-developer__pr_create', title: 't', body: '## 変更概要\n\nx\n', base: 'main' } as never)
+    expect(String(result.result)).toContain('「## 動作確認内容」')
+    expect(String(result.result)).not.toContain('「## マージ後にやること」')
+    expect(runs.some(r => r.includes('pr create'))).toBe(false)
   })
 })

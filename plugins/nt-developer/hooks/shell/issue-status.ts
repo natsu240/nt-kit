@@ -15,8 +15,8 @@ export async function guardedGraphql($: EngineInterface, root: string, query: st
   return gh($, root, args, 30_000)
 }
 
-/** 計画を書いた・実装を始めた・PR を作った、の段階。 */
-export type IssueStage = 'planned' | 'started' | 'review'
+/** PR を作った段階。 */
+export type IssueStage = 'review'
 
 export type IssueStatus = { id: string; name: string; category: { key: string } }
 
@@ -38,10 +38,8 @@ function parseQuery(stdout: string): StatusQuery | undefined {
 }
 
 /** 段階に当たる状態。review は started の2つ目で、started が1つしか無ければ無い。 */
-function stageStatus(statuses: readonly IssueStatus[], stage: IssueStage): IssueStatus | undefined {
-  if (stage === 'planned') return statuses.find(s => s.category.key === 'planned')
-  const started = statuses.filter(s => s.category.key === 'started')
-  return stage === 'started' ? started[0] : started[1]
+function stageStatus(statuses: readonly IssueStatus[], _stage: IssueStage): IssueStatus | undefined {
+  return statuses.filter(s => s.category.key === 'started')[1]
 }
 
 /** 今の状態より先なら、進める先の状態を返す。閉じた状態からは進めない。 */

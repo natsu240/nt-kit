@@ -1,9 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { skillGateDenial } from '../shell/skill-gate'
 import { LOG_INDEX, search, type Period } from './es'
 import { readSession, SEARCH_TARGETS, searchConversation, type SearchTarget } from './conversation'
 import { attributeFields, blockedCalls, checkEnv, costByAgentType, costByProject, rateLimitTimeline, rateLimitWindowCost } from './reports'
-import { denied } from './denials'
 import { replyLengthWeekly } from './reply-length'
 import { runPanel } from './panels'
 import { CATALOG, withNote } from './catalog'
@@ -132,17 +130,7 @@ export async function startOtelQuery($: EngineInterface): Promise<void> {
 }
 
 export const register: Register = on => {
-  on('tool.call', { tool: TOOL_NAME }, async ($, e) => {
-    const gate = await skillGateDenial($, e.agentId, 'otelAnalysis', 'otel_query')
-    if (gate !== undefined) return denied($, e, 'otel', gate)
-
-    return respond(query($, e as unknown as OtelInput))
-  })
-  on('tool.call', { tool: SEARCH_TOOL }, async ($, e) => {
-    const gate = await skillGateDenial($, e.agentId, 'otelAnalysis', 'otel_search')
-    if (gate !== undefined) return denied($, e, 'otel', gate)
-
-    return respond(searchTool($, e as unknown as SearchInput))
-  })
+  on('tool.call', { tool: TOOL_NAME }, async ($, e) => respond(query($, e as unknown as OtelInput)))
+  on('tool.call', { tool: SEARCH_TOOL }, async ($, e) => respond(searchTool($, e as unknown as SearchInput)))
   on('tool.call', { tool: SESSION_TOOL }, async ($, e) => respond(sessionTool($, e as unknown as SessionInput)))
 }

@@ -4,7 +4,7 @@ Keychain の `Claude Code-credentials` 項目の更新時刻・`~/.claude/.crede
 
 ## 前提
 
-- macOS（Keychain を読むので、Linux では `setup.sh list` に出ず、登録もできない）
+- macOS（Keychain を読むので、Linux では `setup.ts list` に出ず、登録もできない）
 - `jq`
 
 ## 聞く値

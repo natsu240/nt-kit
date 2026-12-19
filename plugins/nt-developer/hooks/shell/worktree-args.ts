@@ -1,37 +1,24 @@
 import type { EngineInterface } from 'claude-code'
+import { CMD_HEAD, quotedCommandWords, shellQuote, SP } from './command'
+import { orcaJson } from './orca'
 import { gh, git } from './process'
-import { type LocalConfig, localConfig, mainRoot, matchesDeletePatterns, recordBranchIssue } from './repo'
+import { stripQuoted } from './strip'
+import { type LocalConfig, localConfig, mainRoot, matchesDeletePatterns, resolvePath } from './repo'
 
-export type WorktreeArgs = { ok: true; args: string[] } | { ok: false; message: string }
+export type WorktreeArgs = { ok: true; args: string[]; branch: string } | { ok: false; message: string }
 
 /** ワークツリーを作るときの手順の案内。 */
-export const WORKTREE_CREATE_GUIDE =
-  'mcp__nt-developer__worktree_args ツールに Issue の番号か label を渡して出た引数に --agent claude --prompt "<引き継ぎ内容>" を足して orca worktree create を実行しろ。issue は本体の claude.local.json の worktree.name の <番号> を埋め、--issue で Orca のカードを Issue に紐づける。worktree.name に <番号> が無ければ、Issue の無い作業は label だけで作れる（<番号> があればツールが Issue を作れと返す）'
+export const WORKTREE_CREATE_GUIDE = 'ワークツリーは mcp__nt-developer__worktree_start に作業内容の英語の名前と新しい会話へ渡す要約を渡し（今の会話と別のリポジトリなら repo にそのフォルダのパスも渡し）、新しいチャットの会話ごと作れ'
 
 type Worktree = NonNullable<LocalConfig['worktree']>
 type VersionBranch = NonNullable<Worktree['versionBranch']>
 
-/** worktree.name の `<番号>`・`<名前>` を埋める。label が `<名前>` より前の部分で始まっていれば、二重にならないよう削ってから差し込む。 */
-export function fillWorktreeName(template: string, opts: { issue?: number; label?: string }): string {
-  let name = template
-  if (opts.issue !== undefined) name = name.replaceAll('<番号>', String(opts.issue))
-  if (opts.label === undefined) return name
-  const prefix = name.split('<名前>')[0] ?? ''
-  const label = prefix !== '' && opts.label.startsWith(prefix) ? opts.label.slice(prefix.length) : opts.label
-  return name.replaceAll('<名前>', label)
+/** worktree.name の `<名前>` を埋める。label が `<名前>` より前の部分で始まっていれば、二重にならないよう削ってから差し込む。 */
+export function fillWorktreeName(template: string, label: string | undefined): string {
+  if (label === undefined) return template
+  const prefix = template.split('<名前>')[0] ?? ''
+  return template.replaceAll('<名前>', prefix !== '' && label.startsWith(prefix) ? label.slice(prefix.length) : label)
 }
-
-/** 引数を空白区切りの1行にする。空白を含む引数はシングルクォートで囲み、Bash に貼っても parseArgs でも同じ配列に戻る。 */
-export function formatArgs(args: readonly string[]): string {
-  return args.map(a => (/\s/.test(a) ? `'${a.replaceAll("'", `'\\''`)}'` : a)).join(' ')
-}
-
-/** formatArgs の1行を引数の配列に戻す。 */
-export function parseArgs(line: string): string[] {
-  return [...line.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)].map(m => (m[1] === undefined ? (m[2] ?? '') : m[1].replaceAll(`'\\''`, "'")))
-}
-
-export type WorktreeArgsInput = { issue?: number; label?: string }
 
 /** label に当たる最初の labelRules の名前と元ブランチ。当たった prefix は label から削る。どれにも当たらなければ worktree.name・worktree.baseBranch。 */
 export function pickLabelRule(worktree: Worktree & { name: string; baseBranch: string }, label: string | undefined): { name: string; baseBranch: string; label?: string } {
@@ -84,8 +71,8 @@ async function activeVersionBranch($: EngineInterface, root: string, version: Ve
   return { error: `origin に ${version.releaseBranch} へリリースされていない版のブランチが無い。元ブランチをユーザーに聞け` }
 }
 
-/** `orca worktree create` に渡す `--repo`・`--name`・`--base-branch`・`--issue` を、本体の `claude.local.json` の worktree から組み立てる。作るブランチの git 設定 `branch.<名前>.issue` に issue を書き、issue が無ければ消す。 */
-export async function worktreeArgs($: EngineInterface, cwd: string, opts: WorktreeArgsInput): Promise<WorktreeArgs> {
+/** `orca worktree create` に渡す `--repo`・`--name`・`--base-branch` を、本体の `claude.local.json` の worktree から組み立てる。 */
+export async function worktreeArgs($: EngineInterface, cwd: string, label: string | undefined): Promise<WorktreeArgs> {
   const root = await mainRoot($, cwd)
   if (root === undefined) return { ok: false, message: 'git のリポジトリの中で実行しろ' }
   const { worktree, branchCleanup } = await localConfig($, cwd)
@@ -95,8 +82,8 @@ export async function worktreeArgs($: EngineInterface, cwd: string, opts: Worktr
   if (!worktree?.baseBranch || !worktree.name) {
     return { ok: false, message: `${root}/claude.local.json に worktree.baseBranch と worktree.name が無い。ユーザーに聞いて書き込め` }
   }
-  const rule = pickLabelRule({ ...worktree, name: worktree.name, baseBranch: worktree.baseBranch }, opts.label)
-  let name = fillWorktreeName(rule.name, { ...opts, ...(rule.label === undefined ? {} : { label: rule.label }) })
+  const rule = pickLabelRule({ ...worktree, name: worktree.name, baseBranch: worktree.baseBranch }, label)
+  let name = fillWorktreeName(rule.name, rule.label)
   let base = rule.baseBranch
   if (`${name}${base}`.includes('<版>')) {
     if (worktree.versionBranch === undefined) return { ok: false, message: `${root}/claude.local.json に worktree.versionBranch が無く、<版> を埋められない` }
@@ -106,8 +93,7 @@ export async function worktreeArgs($: EngineInterface, cwd: string, opts: Worktr
     base = base.replaceAll('<版>', version.branch)
   }
   if (/<.*>/.test(name)) {
-    const hint = name.includes('<番号>') ? 'issue を渡せ。Issue がまだ無ければ gh issue create で作ってその番号を渡せ' : 'issue か label を渡せ'
-    return { ok: false, message: `worktree.name の ${rule.name} を埋めきれない。${hint}` }
+    return { ok: false, message: `claude.local.json の worktree.name（${rule.name}）を作業内容の名前だけで埋められない。<名前> だけを使う形に直せ` }
   }
 
   const exists = async (branch: string) =>
@@ -118,11 +104,49 @@ export async function worktreeArgs($: EngineInterface, cwd: string, opts: Worktr
 
   const patterns = branchCleanup?.deletePatterns ?? []
   if (patterns.length > 0 && !matchesDeletePatterns(patterns, candidate)) {
-    return { ok: false, message: `${candidate} は claude.local.json の branchCleanup.deletePatterns（${patterns.join('・')}）のどれにも当たらず、マージ後もリモートに残る。どれかに当たる名前になるよう label か issue を渡し直せ` }
+    return { ok: false, message: `${candidate} は claude.local.json の branchCleanup.deletePatterns（${patterns.join('・')}）のどれにも当たらず、マージ後もリモートに残る。どれかに当たる名前を渡し直せ` }
   }
 
-  const args = ['--repo', `path:${root}`, '--name', candidate, '--base-branch', base]
-  if (opts.issue !== undefined) args.push('--issue', String(opts.issue))
-  await recordBranchIssue($, root, candidate, opts.issue)
-  return { ok: true, args }
+  return { ok: true, args: ['--repo', `path:${root}`, '--name', candidate, '--base-branch', base], branch: candidate }
+}
+
+const ORCA_WORKTREE_CREATE = new RegExp(`${CMD_HEAD}orca${SP}+worktree${SP}+create(?=${SP}|$)`, 'gm')
+
+/** 親を明示していない `orca worktree create` の `--repo` の値と、`--parent-worktree` を差し込む位置。クォートの外に1回だけ現れ、`--repo` を付けたときだけ返す。 */
+export function unparentedCreate(command: string): { repo: string; at: number } | undefined {
+  const raw = [...command.matchAll(ORCA_WORKTREE_CREATE)]
+  const head = raw[0]
+  if (raw.length !== 1 || head === undefined || [...stripQuoted(command).matchAll(ORCA_WORKTREE_CREATE)].length !== 1) return undefined
+  const create = quotedCommandWords(stripQuoted(command, true)).find(ws => ws[0]?.split('/').at(-1) === 'orca' && ws[1] === 'worktree' && ws[2] === 'create')
+  const args = create?.slice(3) ?? []
+  if (args.some(w => w === '--no-parent' || w === '--parent-worktree' || w.startsWith('--parent-worktree='))) return undefined
+  const i = args.findIndex(w => w === '--repo' || w.startsWith('--repo='))
+  const repo = args[i] === '--repo' ? args[i + 1] : args[i]?.slice('--repo='.length)
+  if (repo === undefined || repo === '') return undefined
+
+  return { repo, at: head.index + head[0].length }
+}
+
+type OrcaRepo = { id?: string; path?: string; displayName?: string }
+
+/** `--repo` の値（path:・id:・name:）が指すリポジトリの本体のチェックアウト。 */
+async function selectedRepoRoot($: EngineInterface, cwd: string, selector: string): Promise<string | undefined> {
+  const [kind = '', ...rest] = selector.split(':')
+  const value = rest.join(':')
+  if (kind === 'path') return mainRoot($, resolvePath(value, cwd))
+  if (kind !== 'id' && kind !== 'name') return undefined
+  const { ok, result } = await orcaJson($, ['repo', 'list'])
+  const repos = ok ? ((result as { repos?: OrcaRepo[] } | undefined)?.repos ?? []) : []
+
+  return repos.find(r => (kind === 'id' ? r.id : r.displayName) === value)?.path
+}
+
+/** cwd と別のリポジトリへの `orca worktree create` で親を明示していなければ、Orca が今のワークスペースを親にしないよう、そのリポジトリの本体を親にしたコマンドを返す。 */
+export async function withRepoParent($: EngineInterface, command: string, cwd: string): Promise<string | undefined> {
+  const create = unparentedCreate(command)
+  if (create === undefined) return undefined
+  const target = await selectedRepoRoot($, cwd, create.repo)
+  if (target === undefined || target === (await mainRoot($, cwd))) return undefined
+
+  return `${command.slice(0, create.at)} --parent-worktree ${shellQuote(`path:${target}`)}${command.slice(create.at)}`
 }

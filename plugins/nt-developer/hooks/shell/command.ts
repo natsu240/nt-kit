@@ -256,6 +256,23 @@ export function postTargets(command: string, stripped: string): PrTarget[] {
   return [...cliTargets(stripped, PR_POST_ALL), ...api]
 }
 
+const API_PR_POST = /(?:^|[ \t'"/])repos\/([A-Za-z0-9_.{}-]+)\/([A-Za-z0-9_.{}-]+)\/pulls\/([0-9]+)\/(reviews|comments)(?=[ \t'"?]|$)/
+const API_GET = /(^|[ \t])(-X|--method)[ \t=]*['"]?GET/i
+
+/** `gh api` で POST する `pulls/<番号>/reviews` と、`in_reply_to` の無い `pulls/<番号>/comments` の投稿先を全部返す。 */
+export function apiReviewPosts(command: string, stripped: string): PrTarget[] {
+  if (!GH_API.test(stripped)) return []
+
+  return [...command.matchAll(GH_API_ALL)].flatMap(m => {
+    const args = m[1] ?? ''
+    const path = API_PR_POST.exec(args)
+    if (!path || API_GET.test(args) || !API_WRITE.test(args)) return []
+    if (path[4] === 'comments' && /in_reply_to/.test(args)) return []
+
+    return [prTarget(Number(path[3]), pathRepo(path[1] ?? '', path[2] ?? ''))]
+  })
+}
+
 /** `gh pr review` の投稿先を全部返す。 */
 export function reviewTargets(stripped: string): PrTarget[] {
   return cliTargets(stripped, PR_REVIEW_ALL)

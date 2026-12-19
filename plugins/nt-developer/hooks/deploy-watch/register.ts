@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { isAwsSessionExpired, startAwsLogin } from '../shell/aws-login'
+import { submitOrHold } from '../shell/deliver'
 import { gh, pause, run } from '../shell/process'
 import { worktreeRoot } from '../shell/repo'
 
@@ -97,7 +98,7 @@ async function watch($: EngineInterface, input: WatchInput): Promise<string> {
   return 'kind に actions か codepipeline を渡せ'
 }
 
-const AFTER = 'Succeeded なら計画の「検証・完了条件」の残りを実行して結果を書き戻せ。NoRun はデプロイが始まらなかったので報告して止まれ。Failed・Stopped は失敗したジョブ・ステージ名とエラー出力をそのまま載せて報告して止まれ。Timeout は失敗と分けて報告しろ。'
+const AFTER = 'Succeeded なら PR の本文の「マージ後にやること」の残りを確かめ、`gh pr edit` で結果を書き戻せ。NoRun はデプロイが始まらなかったので報告して止まれ。Failed・Stopped は失敗したジョブ・ステージのエラー出力を読み、マージした変更が原因なら、直す内容を mcp__nt-developer__worktree_start に渡し、新しいワークツリーの会話で直す PR を作って CI が通ったらマージさせろ。原因がマージした変更の外なら、失敗したジョブ・ステージ名とエラー出力をそのまま載せて報告して止まれ。Timeout は失敗と分けて報告しろ。失敗・NoRun・Timeout のときに再実行・ロールバックをするな。'
 
 export const register: Register = on => {
   on('tool.call', { tool: TOOL }, async ($, e) => {
@@ -105,8 +106,9 @@ export const register: Register = on => {
     if (await $.env.get('NT_UNATTENDED')) return { result: `${await watch($, input)}\n${AFTER}` }
     $.clock.after(1, async () => {
       const result = await watch($, input)
-      await $.prompt.submit({ text: `デプロイ監視の結果: ${result}\n${AFTER}` })
+      await submitOrHold($, `デプロイ監視の結果: ${result}\n${AFTER}`)
     })
+
     return { result: 'デプロイの監視を裏で始めた。結果は次の入力で届く。この監視の結果を待て。' }
   })
 }

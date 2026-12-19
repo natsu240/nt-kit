@@ -2,12 +2,12 @@ import type { EngineInterface, ModelUsage, Register, SessionEndInput, SessionMea
 import { type BandInput, buildBand } from './band'
 import { CACHE_TTL_MS, markSessionEnded, removeSessionFile, type SessionFile, writeSessionFile } from './export'
 import { displayModel, type Item } from './format'
+import { isNestedClaude } from '../shell/chat-ui'
 import { orcaChat } from './orca-chat'
 import { buildPanelData } from './panel-data'
 import { ensureIndexTemplate, RATE_LIMIT_INDEX } from '../otel/es'
-import { issueOf } from '../shell/repo'
 import { limitsOf, projectFiveHour, projectSevenDay, RATE_LIMIT_TEMPLATE, recordRateLimits } from './rate-limits'
-import { basename, latestVersion, openIssue, openPr, repoInfo } from './repo'
+import { basename, latestVersion, openPr, repoInfo } from './repo'
 
 type CacheTotals = { read: number; all: number; responses: number; misses: number }
 type RecordMeta = { project: string; sessionId: string; model: string; version: string }
@@ -32,6 +32,7 @@ let cacheExpiresAt: number | undefined
 let startedAt: number | undefined
 let limitsMeasuredAt: number | undefined
 let recordMeta: RecordMeta | undefined
+let nested: boolean | undefined
 
 /** 帯に描く項目と、Orca のパネルへ書き出す中身を集める。 */
 async function collect($: EngineInterface): Promise<{ home: string; items: Item[][]; file: SessionFile }> {
@@ -55,8 +56,6 @@ async function collect($: EngineInterface): Promise<{ home: string; items: Item[
   const versionText = version.base ?? version.version
   const repo = await repoInfo($, cwd, nowMs)
   const branch = repo?.branch
-  const issueNumber = repo?.root && branch ? (await issueOf($, repo.root, { branch }))?.toString() : undefined
-  const issue = repo?.root && issueNumber ? openIssue($, repo.root, issueNumber, nowMs) : undefined
   const pr = repo?.root ? openPr($, repo.root, branch ?? 'none', undefined, nowMs) : undefined
 
   const { fiveHour, sevenDay } = limitsOf(usage.rateLimits)
@@ -76,7 +75,6 @@ async function collect($: EngineInterface): Promise<{ home: string; items: Item[
     ...(sevenDay ? { sevenDay: { ...sevenDay, projected: await projectSevenDay($, sevenDay, now) } } : {}),
     links: {
       appUrl: repo?.appUrl,
-      ...(issue && issueNumber ? { issue: { number: issueNumber, url: issue.url, title: issue.title } } : {}),
       ...(pr?.number ? { pr: { number: String(pr.number), url: pr.url, title: pr.title } } : {}),
     },
   }
@@ -114,7 +112,9 @@ async function refresh($: EngineInterface): Promise<void> {
       $.ui.invalidate('ui.render')
     }
 
-    if (home) await writeSessionFile($, home, file).catch(() => undefined)
+    // 中で起動した claude は親の Chat の ID を受け継ぐので、書くと親の Chat の表示を奪う。
+    nested ??= await isNestedClaude($)
+    if (home && !nested) await writeSessionFile($, home, file).catch(() => undefined)
   } finally {
     isDrawing = false
   }

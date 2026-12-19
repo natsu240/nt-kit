@@ -22,14 +22,14 @@ export function stopPreview(): boolean {
 function startPreview($: EngineInterface, path: string, dataPath?: string): string {
   stopPreview()
   const cut = path.lastIndexOf('/')
-  const argv = ['node', `${$.plugin.root}/hooks/artifact-preview/server.mjs`, String(PORT), path.slice(0, cut), ...(dataPath === undefined ? [] : [dataPath])]
+  const argv = ['node', `${$.plugin.root}/hooks/artifact-preview/server.ts`, String(PORT), path.slice(0, cut), ...(dataPath === undefined ? [] : [dataPath])]
   const iterator = $.process.spawn({ argv })[Symbol.asyncIterator]()
   server = { stop: () => void iterator.return?.(undefined as never) }
   void serve($, iterator, dataPath)
   return `http://localhost:${PORT}/${path.slice(cut + 1)}`
 }
 
-/** 子プロセスはこのループの間だけ生きる。server.mjs が stdout に出す saved の行を受けて組み立て直し、結果を POST /__built で返す。 */
+/** 子プロセスはこのループの間だけ生きる。server.ts が stdout に出す saved の行を受けて組み立て直し、結果を POST /__built で返す。 */
 async function serve($: EngineInterface, iterator: AsyncIterator<ProcessSpawnChunk>, dataPath: string | undefined): Promise<void> {
   try {
     for (let piece = await iterator.next(); !piece.done; piece = await iterator.next()) {

@@ -1,0 +1,5 @@
+{
+  "name": "nt-guards",
+  "displayName": "nt guards",
+  "description": "nt-developer の Bash・Google 送信・秘密のガードのうち、Gemini でも要るものを Antigravity の hook として効かせる。"
+}
