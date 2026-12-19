@@ -100,7 +100,6 @@ export type Setup = {
 type RunOptions = { capture?: boolean; check?: boolean; input?: string; cwd?: string; merge?: boolean }
 
 const HOME = process.env.HOME ?? ''
-process.env.PATH = `${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}`
 
 const SETUP_TS = resolve(import.meta.dirname, 'setup.ts')
 const SETUP_DIR = resolve(import.meta.dirname, '..')
@@ -113,6 +112,9 @@ const LAUNCH_AGENTS_DIR = process.env.NT_SETUP_LAUNCH_AGENTS_DIR || `${HOME}/Lib
 const SYSTEMD_USER_DIR = process.env.NT_SETUP_SYSTEMD_DIR || `${HOME}/.config/systemd/user`
 /** `uname -s` と同じ OS の名前。テストは NT_SETUP_OS で差し替える。 */
 const OS = process.env.NT_SETUP_OS || ({ darwin: 'Darwin', linux: 'Linux' } as Record<string, string>)[process.platform] || process.platform
+// WSL では ~/.local/bin/orca が Windows 側の Orca に繋ぐため、Linux では WSL のランタイムに直接繋ぐ ~/.orca/cli/bin/orca を先に探させる。
+const ORCA_CLI_BIN = OS === 'Linux' ? `${HOME}/.orca/cli/bin:` : ''
+process.env.PATH = `${ORCA_CLI_BIN}${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}`
 const SCRIPTS_DIR = `${HOME}/.claude/scripts`
 
 // bot を作る・繋ぐ ask に添える手順。
