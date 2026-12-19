@@ -7,10 +7,10 @@ const ASK = 'ask: '
 /** 人が打った入力として扱う送り元。通知・予定・他のプラグイン・他のセッションからの入力には添えない。 */
 const HUMAN_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set(['composer', 'bridge', 'sdk', 'unclassified'])
 
-/** setup.sh sync で写しを描き直し、書き換えたものか失敗を画面に出す。`ask: ` で始まる行は Claude に知らせる。 */
+/** setup.ts sync で写しを描き直し、書き換えたものか失敗を画面に出す。`ask: ` で始まる行は Claude に知らせる。 */
 export async function sync($: EngineInterface): Promise<void> {
   try {
-    const r = await $.process.run(['bash', `${$.plugin.root}/skills/setup/scripts/setup.sh`, 'sync'], { timeoutMs: 120_000 })
+    const r = await $.process.run(['node', `${$.plugin.root}/skills/setup/scripts/setup.ts`, 'sync'], { timeoutMs: 120_000 })
     const lines = r.stdout.split('\n').map(l => l.trim()).filter(l => l !== '')
     const asks = lines.filter(l => l.startsWith(ASK)).map(l => l.slice(ASK.length))
     if (asks.length > 0) await deliver($, asks)

@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { Cache, CacheMap } from './cache'
+import { CacheMap } from './cache'
 
 export type RepoInfo = { root?: string; branch?: string; appUrl?: string }
 export type GithubItem = { number?: number; title?: string; url?: string; state?: string }
@@ -9,7 +9,6 @@ const LATEST_VERSION_TTL_MS = 3_600_000
 const LATEST_VERSION_RETRY_MS = 300_000
 
 const repoCache = new CacheMap<RepoInfo>(5_000)
-const issueCache = new CacheMap<GithubItem>(60_000)
 const prCache = new CacheMap<GithubItem>(60_000)
 let latestLoading = false
 
@@ -95,14 +94,6 @@ async function ghView($: EngineInterface, argv: string[], cwd: string): Promise<
   } catch {
     return {}
   }
-}
-
-/** 開いている Issue を返す。60秒ごとに裏で取り直し、取れなければ消す。 */
-export function openIssue($: EngineInterface, root: string, issueNumber: string, now: number): GithubItem | undefined {
-  const item = issueCache
-    .of(`${root}\n${issueNumber}`)
-    .peek(now, () => ghView($, ['gh', 'issue', 'view', issueNumber, '--json', 'title,url,state'], root))
-  return item?.state === 'OPEN' ? item : undefined
 }
 
 /** 開いている PR を返す。番号が無ければ今のブランチの PR を探す。60秒ごとに裏で取り直し、取れなければ消す。 */

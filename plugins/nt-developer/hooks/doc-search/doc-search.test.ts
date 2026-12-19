@@ -1,6 +1,5 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
-import { isReadOnlySpecTool } from '../deep-review/agents'
 import { ran, stubEngine } from '../testing'
 import {
   assertParsed,
@@ -12,8 +11,6 @@ import {
   parseDrive,
   parseGithub,
   parseGmail,
-  parseKeywords,
-  reviewSearchFailure,
   savedOutputPath,
   sourceResult,
   withAllWords,
@@ -82,10 +79,6 @@ describe('検索結果の読み取り', () => {
     expect(interleave([[d('a'), d('b'), d('c')], [d('x'), d('a'), d('y')]]).map(x => x.url)).toEqual(['a', 'x', 'b'])
   })
 
-  test('Haiku の答えから検索語を最大4つ取り、読めなければ空にする', () => {
-    expect(parseKeywords('```json\n["invoice_id", "ExampleVendor", "invoice_id", "a", "b", "c"]\n```')).toEqual(['invoice_id', 'ExampleVendor', 'a', 'b'])
-    expect(parseKeywords('分からない')).toEqual([])
-  })
 })
 
 describe('結果の本文', () => {
@@ -260,19 +253,5 @@ describe('秘密の値がありそうな資料', () => {
     expect(parseDrive(DRIVE)[0]?.secret).toBeUndefined()
     const body = `${'a'.repeat(400)} API_TOKEN を回す`
     expect(parseGithub(JSON.stringify([{ title: 'x', url: 'https://github.com/o/r/issues/1', body, state: 'OPEN' }]))[0]?.secret).toBeUndefined()
-  })
-})
-
-describe('deep-review', () => {
-  test('指摘役に Google の読み取りと横断検索を渡し、書き込みは渡さない', () => {
-    for (const tool of ['get_doc_content', 'search_drive_files', 'get_gmail_message_content', 'get_messages', 'read_sheet_values']) expect([tool, isReadOnlySpecTool(`mcp__plugin_nt-developer_google-workspace__${tool}`)]).toEqual([tool, true])
-    for (const tool of ['send_gmail_message', 'manage_event', 'create_doc', 'modify_doc_text', 'send_message']) expect([tool, isReadOnlySpecTool(`mcp__plugin_nt-developer_google-workspace__${tool}`)]).toEqual([tool, false])
-    expect(isReadOnlySpecTool(INTERNAL_SEARCH)).toBe(true)
-    expect(isReadOnlySpecTool('mcp__nt-developer__handoff')).toBe(false)
-  })
-
-  test('MCP の情報源が1つでも探せなければ中止し、手元の情報源の失敗では中止しない', () => {
-    expect(reviewSearchFailure([sourceResult('drive', []), sourceResult('gmail', [], '認証が切れた')])).toContain('Gmail: 認証が切れた')
-    expect(reviewSearchFailure([sourceResult('drive', []), sourceResult('conversations', [], 'y')])).toBeUndefined()
   })
 })

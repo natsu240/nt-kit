@@ -18,7 +18,7 @@ export async function findChrome($: EngineInterface): Promise<string | undefined
 
 /** DevTools Protocol で Chrome のページへ1コマンドだけ送る。WebSocket が要るので node の実行ファイルで送る。 */
 export async function cdp($: EngineInterface, folder: string, args: readonly string[], env: Record<string, string> = {}): Promise<RunResult> {
-  return run($, ['node', `${$.plugin.root}/skills/browser-operation/scripts/cdp.mjs`, folder, ...args], { env, timeoutMs: 60_000 })
+  return run($, ['node', `${$.plugin.root}/skills/browser-operation/scripts/cdp.ts`, folder, ...args], { env, timeoutMs: 60_000 })
 }
 
 async function sleep($: EngineInterface): Promise<void> {
@@ -72,7 +72,7 @@ export async function startHeadlessChrome($: EngineInterface, width: number, hei
   ], { env: { NT_DIR: folder, NT_WATCH: WATCH } })
   if (!launched.ok) return { error: launched.stderr }
   for (let i = 0; i < 100 && !(await $.fs.exists(`${folder}/DevToolsActivePort`)); i++) await sleep($)
-  const cdpPath = `${$.plugin.root}/skills/browser-operation/scripts/cdp.mjs`
+  const cdpPath = `${$.plugin.root}/skills/browser-operation/scripts/cdp.ts`
   await run($, ['bash', '-c', 'nohup node "$@" >"$NT_DIR/hold.log" 2>&1 &', 'node', cdpPath, folder, 'hold', String(width), String(height)], { env: { NT_DIR: folder } })
   const want = `[${width},${height}]`
   for (let i = 0; i < 100; i++) {

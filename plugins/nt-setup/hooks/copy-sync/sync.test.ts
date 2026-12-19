@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-/** setup.sh に渡した引数と画面に出した文を記録する。 */
+/** setup.ts に渡した引数と画面に出した文を記録する。 */
 function recordRuns(
   on: On,
   result: { exitCode: number; stdout: string; stderr?: string },
@@ -13,7 +13,7 @@ function recordRuns(
   on('fs.list', () => ({ value: [] }))
   on('fs.exists', () => ({ value: false }))
   on('process.run', ($, e) => {
-    if (!String(e.argv[1]).endsWith('/setup.sh')) return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (!String(e.argv[1]).endsWith('/setup.ts')) return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     calls.push(e.argv.slice(2).join(' '))
     return { value: { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -29,7 +29,7 @@ function recordRuns(
 const OFF = { options: { dailyCalendar: false } }
 
 describe('セッション開始時の写しの更新', () => {
-  test('起動したときに setup.sh sync を呼ぶ', OFF, async ($, on) => {
+  test('起動したときに setup.ts sync を呼ぶ', OFF, async ($, on) => {
     const clock = mock.clock(on)
     const calls = recordRuns(on, { exitCode: 0, stdout: '' })
     await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })

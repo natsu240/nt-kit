@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import { closeLinkedIssues } from '../after-merge/cleanup'
-import { judgeAfterMerge, NOTICE_HEAD } from '../after-merge/judge'
+import { judgeAfterMerge } from '../after-merge/judge'
+import { sendNoticeWhenIdle } from '../after-merge/notice'
 import { syncAfterMerge } from '../after-merge/sync'
 import { bashDenial } from '../guard-bash/register'
 import { isRemoteBranchGone } from '../shell/orca'
@@ -9,29 +10,28 @@ import { gh } from '../shell/process'
 import { localConfig, matchesDeletePatterns } from '../shell/repo'
 import { ruleOnlyApproval } from './ci'
 
-export type MergeInput = { pr?: number; delete_branch?: boolean }
-
 /** PR の state（`MERGED`・`OPEN` 等）。問い合わせに失敗したら undefined。 */
 export async function prState($: EngineInterface, cwd: string, pr: number, repo?: string): Promise<string | undefined> {
   const view = await gh($, cwd, ['pr', 'view', String(pr), ...(repo === undefined ? [] : ['-R', repo]), '--json', 'state', '-q', '.state'], 30_000)
   return view.ok ? view.stdout.trim() || undefined : undefined
 }
 
-/** マージの後の、時間のかかる後始末と判定。 */
-async function cleanUpAfterMerge($: EngineInterface, cwd: string, pr: number, deleteBranch: boolean, viaPrompt: boolean, headIssue: number | undefined): Promise<string> {
-  const notes = [...(await syncAfterMerge($, cwd, pr, deleteBranch)), await closeLinkedIssues($, cwd, pr, undefined, headIssue)]
-  const judged = await judgeAfterMerge($, cwd, pr, viaPrompt)
-  return [...notes.filter((n): n is string => n !== undefined), judged].join('\n')
+/** マージの後の、時間のかかる後始末。知らせる文を返す。 */
+async function cleanUpAfterMerge($: EngineInterface, cwd: string, pr: number, deleteBranch: boolean, headIssue: number | undefined): Promise<(string | undefined)[]> {
+  return [...(await syncAfterMerge($, cwd, pr, deleteBranch)), await closeLinkedIssues($, cwd, pr, undefined, headIssue)]
 }
 
-/** マージした PR の後始末を裏で進めて次の入力で届ける（無人実行は届け先が無いので待ってから返す）。headIssue はマージ前に引いた head のブランチの Issue。Claude に届ける文を返す。 */
+/** マージした PR の後始末を裏で進め、判定はメインのターンが終わってから次の入力で届ける（無人実行は届け先が無いので待ってから返す）。headIssue はマージ前に引いた head のブランチの Issue。Claude に届ける文を返す。 */
 export async function startAfterMerge($: EngineInterface, cwd: string, pr: number, deleteBranch: boolean, headIssue: number | undefined): Promise<string> {
-  if (await $.env.get('NT_UNATTENDED')) return cleanUpAfterMerge($, cwd, pr, deleteBranch, false, headIssue)
-  $.clock.after(0, async () => {
-    const text = await cleanUpAfterMerge($, cwd, pr, deleteBranch, true, headIssue)
-    await $.prompt.submit({ text: `${NOTICE_HEAD}\n${text}` })
-  })
-  return `PR #${pr} をマージした。後始末と、deploy-watch を起動するか畳むかの判定を裏で始めた。結果は次の入力で届くので、待て。`
+  if (await $.env.get('NT_UNATTENDED')) {
+    const notes = await cleanUpAfterMerge($, cwd, pr, deleteBranch, headIssue)
+    const judged = await judgeAfterMerge($, cwd, pr, false)
+
+    return [...notes.filter((n): n is string => n !== undefined), judged].join('\n')
+  }
+  sendNoticeWhenIdle($, () => cleanUpAfterMerge($, cwd, pr, deleteBranch, headIssue), () => judgeAfterMerge($, cwd, pr, true))
+
+  return `PR #${pr} をマージした。後始末と、マージ後に確かめるか畳むかの判定を裏で始めた。判定は次の入力で届き、届くまでツールは使えない。`
 }
 
 /** マージコミット方式でマージする `gh pr merge`。merge.admin の条件を満たせば `--admin` を付ける。 */
@@ -48,23 +48,6 @@ export async function finishMerge($: EngineInterface, root: string, pr: number, 
   const deleted = await deleteMergedHead($, root, pr, agentId)
   const message = await startAfterMerge($, root, pr, deleteBranch, headIssue)
   return [deleted, message].filter(Boolean).join('\n')
-}
-
-/**
- * 作業中のリポジトリの PR を、Bash の `gh pr merge` として流してマージする。止められた・マージできなかったなら ok を false にする。
- *
- * 他のプラグインの Bash の hook も当たるよう `$.tool.call` で流す。書き換えと後始末は after-merge の Bash の hook がやる。
- */
-export async function mergePr($: EngineInterface, input: MergeInput): Promise<{ ok: boolean; message: string }> {
-  const pr = Number(input.pr)
-  if (!Number.isInteger(pr) || pr <= 0) return { ok: false, message: 'pr に PR 番号を渡せ' }
-  const command = `gh pr merge ${pr} --merge${input.delete_branch ? ' --delete-branch' : ''}`
-  const r = await $.tool.call({ tool: 'Bash', command, description: `PR #${pr} をマージする` } as never)
-  if (r.deny !== undefined) return { ok: false, message: r.deny }
-  const output = r.text ?? (r.result as { stdout?: string } | undefined)?.stdout ?? ''
-  const message = [output, ...(r.context ?? [])].filter(t => t !== '').join('\n')
-  if (r.isError === true) return { ok: false, message: `PR #${pr} をマージできなかった:\n${message}` }
-  return { ok: true, message }
 }
 
 /** 本体の `claude.local.json` の `merge.admin` が true で、Approve 必須のルールだけが残る PR か。 */

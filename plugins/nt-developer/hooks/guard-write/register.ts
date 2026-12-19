@@ -1,15 +1,13 @@
 import { update } from 'claude-code'
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { fileEditDenial, type FileEdit } from '../plan-gate/write'
+import type { EngineInterface, Register } from 'claude-code'
+import { fileEditDenial, type FileEdit } from './file-edit'
 import { type Fix, reportFixes } from '../shell/fixes'
 import { failedGuard } from '../shell/guard'
 import { hasRedactedMark } from '../shell/secrets'
 import { numberRefDenial, rewriteNumberRefs } from './number-ref'
 import { addPeriods } from '../shell/period'
-import { isScratchPath } from '../shell/state-change'
-import { backupFileDenial, isHarnessMarkdown, projectsWriteDenial, tempFileDenial } from './rules'
-import { isSpacingTarget, spacingNotice } from './spacing'
-import { hexNotice, workflowDenial } from './style'
+import { isHarnessMarkdown, projectsWriteDenial } from './rules'
+import { workflowDenial } from './style'
 import { denied } from '../otel/denials'
 
 const REDACTED_WRITES = { plugin: 'nt-developer', key: 'redactedWrites' } as const
@@ -113,22 +111,6 @@ async function redactedWriteDenial($: EngineInterface, edit: MarkdownEdit): Prom
   return `🚫 ${edit.file_path} に書く本文に、シークレットを伏せた印（[REDACTED] 等）がある。伏せた値を書き戻すとファイルの本物の値が消える。本物の値が要るなら印を書かずにユーザーに値の扱いを確かめろ。印そのものを書くのが目的なら、同じ書き込みをもう一度実行しろ。`
 }
 
-/** 書き込みを通し、今回書いた行に空行が無い境目・直書きした hex の色があれば結果に知らせを足す。 */
-async function writeWithNotices($: EngineInterface, edit: MarkdownEdit, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  if (await isScratchPath($, edit.file_path)) return run()
-
-  const before = String(await $.fs.read(edit.file_path).catch(() => ''))
-  const result = await run()
-  if (result.deny !== undefined || result.isError === true) return result
-
-  const edits = edit.tool === 'Write' ? [{ old_string: before, new_string: edit.content ?? '' }] : pairsOf(edit)
-  const notices = [isSpacingTarget(edit.file_path) ? spacingNotice(edit.file_path, before, edits) : undefined, hexNotice(edit.file_path, edits)].filter(
-    (n): n is string => n !== undefined,
-  )
-
-  return notices.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notices] }
-}
-
 /** 書き込んだ後の本文。 */
 function afterWrite(edit: MarkdownEdit, before: string): string {
   if (edit.tool === 'Write') return edit.content ?? ''
@@ -148,12 +130,11 @@ export const register: Register = on => {
     const edit = e as unknown as MarkdownEdit
     const reason =
       projectsWriteDenial(edit.file_path, (await $.env.get('HOME')) ?? '') ??
-      (edit.tool === 'Write' ? (tempFileDenial(edit.file_path) ?? backupFileDenial(edit.file_path)) : undefined) ??
       (await fileEditDenial($, edit)) ??
       (await redactedWriteDenial($, edit)) ??
       (await styleDenial($, edit))
     if (reason !== undefined) return denied($, e, 'guard-write', reason)
-    if (!edit.file_path.endsWith('.md')) return writeWithNotices($, edit, () => next(e))
+    if (!edit.file_path.endsWith('.md')) return next(e)
     const refs = await markdownRefs($, edit)
     if ('deny' in refs) return denied($, e, 'guard-write', refs.deny)
     const periods = isHarnessMarkdown(edit.file_path) ? { input: refs.input, fixes: [] } : await markdownPeriods($, refs.input)

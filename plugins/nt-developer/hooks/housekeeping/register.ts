@@ -76,13 +76,6 @@ async function cleanStaleSessionFiles($: EngineInterface, home: string): Promise
   await mustRun($, ['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.json', '-mtime', '+6', '-delete'])
 }
 
-/** deep-review が画面確認で残した画像・動画のフォルダのうち、7日以上触られていないものを消す。 */
-async function cleanStaleReviewMedia($: EngineInterface, home: string): Promise<void> {
-  const dir = `${home}/.claude/state/deep-review`
-  if (!(await $.fs.exists(dir))) return
-  await mustRun($, ['find', dir, '-mindepth', '3', '-maxdepth', '3', '-type', 'd', '-path', '*/media/*', '-mtime', '+7', '-exec', 'rm', '-rf', '{}', '+'])
-}
-
 /** Claude Code が残すファイルの掃除を順に動かし、失敗したものだけ画面に出す。 */
 export async function cleanUp($: EngineInterface): Promise<void> {
   const home = (await $.env.get('HOME')) ?? ''
@@ -93,5 +86,4 @@ export async function cleanUp($: EngineInterface): Promise<void> {
   await cleanStaleTmp($, home, home, '.claude.json.tmp.*', 'claude-json-tmp-cleanup').catch((error: unknown) => void toast($, `.claude.json の一時ファイルの掃除が失敗した: ${String(error)}`))
   await cleanStaleSessions($, home, sessionId).catch((error: unknown) => void toast($, `古いセッションの掃除が失敗した: ${String(error)}`))
   await cleanStaleSessionFiles($, home).catch((error: unknown) => void toast($, `Orca のパネル向けの古いファイルの掃除が失敗した: ${String(error)}`))
-  await cleanStaleReviewMedia($, home).catch((error: unknown) => void toast($, `deep-review の古い画像・動画の掃除が失敗した: ${String(error)}`))
 }

@@ -6,8 +6,8 @@ import { announceFixes } from '../shell/fixes'
 import { advanceIssueStatus } from '../shell/issue-status'
 import { addPeriods } from '../shell/period'
 import { gh, git, pause } from '../shell/process'
-import { planSectionText } from '../shell/plan-section'
-import { issueOf, readPlan, worktreeRoot } from '../shell/repo'
+import { prSectionsProblem, SECTIONS_AFTER_TICKETS } from '../shell/pr-body'
+import { issueOf } from '../shell/repo'
 
 export type CreateInput = {
   title?: string
@@ -59,13 +59,16 @@ function linkFailureNote(failed: readonly { n: number; reason: string }[], own: 
   return lines.join('')
 }
 
-/** 本文の「対象チケット」節に、まだ載っていない Issue の行を入れる。節が `なし…` の1行だけなら置き換え、節が無ければ本文の末尾に足す。 */
+/** 本文の「対象チケット」節に、まだ載っていない Issue の行を入れる。節が `なし…` の1行だけなら置き換え、節が無ければ body.md の並びで対象チケットより後の最初の節の前（無ければ末尾）に足す。 */
 export function withTickets(body: string, tickets: readonly { n?: number; url?: string; line: string }[]): string {
   const lines = body.split('\n')
   const start = lines.findIndex(l => /^##[ \t]+対象チケット[ \t]*$/.test(l))
   if (start === -1) {
     if (tickets.length === 0) return body
-    return `${body.trimEnd()}\n\n## 対象チケット\n\n${tickets.map(t => t.line).join('\n')}\n`
+    const section = ['## 対象チケット', '', ...tickets.map(t => t.line)]
+    const after = lines.findIndex(l => SECTIONS_AFTER_TICKETS.some(s => new RegExp(`^##[ \\t]+${s}[ \\t]*$`).test(l)))
+    if (after === -1) return `${body.trimEnd()}\n\n${section.join('\n')}\n`
+    return [...lines.slice(0, after), ...section, '', ...lines.slice(after)].join('\n')
   }
 
   const nextHeading = lines.findIndex((l, i) => i > start && /^##[ \t]/.test(l))
@@ -79,47 +82,6 @@ export function withTickets(body: string, tickets: readonly { n?: number; url?: 
   const kept = content.length === 1 && /^\s*(?:-\s*)?なし/.test(content[0] ?? '') ? [] : content
   const trailing = end < lines.length ? [''] : []
   return [...lines.slice(0, start + 1), '', ...kept, ...missing.map(t => t.line), ...trailing, ...lines.slice(end)].join('\n')
-}
-
-/** 計画の参照節で、太字ラベルに「チケット」を含む行の http(s) のリンク。 */
-export function planTickets(plan: string): { url: string; line: string }[] {
-  const refs = planSectionText(plan, name => name === '参照') ?? ''
-  return refs
-    .split('\n')
-    .filter(l => /^[ \t]*- \*\*[^*]*チケット[^*]*\*\*/.test(l))
-    .flatMap(l => [...l.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g)].map(m => ({ url: m[2] ?? '', line: `- [${m[1]}](${m[2]})` })))
-}
-
-/** 計画の画面テスト結果の表から、PR の画面のキャプチャ節を作る。行が無ければ undefined。 */
-export function captureSection(plan: string): string | undefined {
-  const rows: string[][] = []
-  let header: string[] | undefined
-  for (const line of (planSectionText(plan, name => name === '画面テスト結果') ?? '').split('\n')) {
-    if (!/^\|.*\|[ \t]*$/.test(line)) {
-      header = undefined
-      continue
-    }
-
-    const cells = line.replace(/^\|/, '').replace(/\|[ \t]*$/, '').split('|').map(c => c.trim())
-    if (header === undefined) header = cells
-    else if (!/^[-: |]+$/.test(line)) {
-      const at = (name: string) => cells[header?.indexOf(name) ?? -1] ?? ''
-      rows.push([at('場所と操作'), at('変更前'), at('変更後')])
-    }
-  }
-  if (rows.length === 0) return undefined
-
-  return [
-    '## 画面のキャプチャ',
-    '',
-    `<details><summary>実装前後のキャプチャ（${rows.length} 件）</summary>`,
-    '',
-    '| 番号 | 何を確認したか | 実装前 | 実装後 |',
-    '|---|---|---|---|',
-    ...rows.map((r, i) => `| ${i + 1} | ${r.join(' | ')} |`),
-    '',
-    '</details>',
-  ].join('\n')
 }
 
 const MD_GROUPS = { always: '毎回読む md', other: 'plugins 配下の残りの md' } as const
@@ -212,10 +174,19 @@ function createArgs(input: CreateInput, bodyFile: string): string[] {
   ]
 }
 
+/** base から積んだコミットが無ければ、Draft の PR を作れるよう空のコミットを積む。GitHub はコミットの無いブランチから PR を作れない。積めなければ理由を返す。 */
+async function commitForDraft($: EngineInterface, root: string, base: string, branch: string): Promise<string | undefined> {
+  const ahead = await git($, root, ['rev-list', '--count', `origin/${base}..${branch}`])
+  if (!ahead.ok || Number(ahead.stdout.trim()) > 0) return undefined
+  const committed = await git($, root, ['commit', '--allow-empty', '-m', 'chore: 作業を始める'])
+
+  return committed.ok ? undefined : `Draft の PR のための空のコミットを積めなかった:\n${committed.stderr}`
+}
+
 /**
- * push して PR を作り、Issue を紐付けてレビュー中の状態へ進め、計画をレビュー中へ移す。PR の番号と知らせる文を返す。
+ * push して PR を作り、Issue を紐付けてレビュー中の状態へ進める。PR の番号と知らせる文を返す。
  *
- * mod から呼ぶ gh には Bash の検査が効かないので、作る前に同じ意味のコマンドで検査を当てる（本文の禁止表現・他リポジトリの参照・reviewer の下書きの承認 等）。
+ * mod から呼ぶ gh には Bash の検査が効かないので、作る前に同じ意味のコマンドで検査を当てる（他リポジトリの参照 等）。
  */
 export async function createPr($: EngineInterface, root: string, input: CreateInput, agentId: string | undefined): Promise<{ pr?: number; message: string }> {
   if (!input.title || !input.body || !input.base) return { message: 'title・body・base を渡せ' }
@@ -223,21 +194,21 @@ export async function createPr($: EngineInterface, root: string, input: CreateIn
   const bodyFile = `${home}/.claude/state/pr-create/${await $.clock.now()}.md`
   const branch = input.head ?? (await git($, root, ['symbolic-ref', '--short', 'HEAD'])).stdout.trim()
   const own = await issueOf($, root, { branch })
-  const plan = own === undefined ? '' : ((await readPlan($, { kind: 'issue', number: own, root })) ?? '')
-  const ticketed = withTickets(await addTickets($, root, input.body, [...(own === undefined ? [] : [own]), ...(input.issues ?? [])]), planTickets(plan))
-  const capture = /^##[ \t]+画面のキャプチャ/m.test(ticketed) ? undefined : captureSection(plan)
-  const body = capture === undefined ? ticketed : `${ticketed.trimEnd()}\n\n${capture}\n`
+  const body = await addTickets($, root, input.body, [...(own === undefined ? [] : [own]), ...(input.issues ?? [])])
+  const problem = input.draft === true ? undefined : prSectionsProblem(body)
+  if (problem !== undefined) return { message: `本文の ${problem}直してから呼び直せ。` }
   const periods = addPeriods('body', body)
   const unreferenced = unreferencedAttachments(periods.text, input.attach ?? [])
   if (unreferenced.length > 0) return { message: unreferencedMessage('PR', unreferenced) }
   await $.fs.write(bodyFile, periods.text)
-  const gripe = ((await worktreeRoot($, root)) ?? '').split('/').pop()?.startsWith('gripe-') === true
-  const args = createArgs(gripe ? { ...input, labels: [...new Set([...(input.labels ?? []), 'gripe'])] } : input, bodyFile)
+  const args = createArgs(input, bodyFile)
   const command = `gh ${args.map(a => (/^[A-Za-z0-9@:/._=-]+$/.test(a) ? a : shellQuote(a))).join(' ')}`
   const denied = await bashDenial($, { command, ...(agentId === undefined ? {} : { agentId }) })
   if (denied !== undefined) return { message: denied }
 
   if (!input.head) {
+    const empty = input.draft === true ? await commitForDraft($, root, input.base, branch) : undefined
+    if (empty !== undefined) return { message: empty }
     const pushed = await git($, root, ['push', '-u', 'origin', branch])
     if (!pushed.ok) return { message: `push できなかった:\n${pushed.stderr}` }
   }
@@ -252,6 +223,7 @@ export async function createPr($: EngineInterface, root: string, input: CreateIn
   if (grown !== undefined) notes.push(grown)
   const pr = url ? Number(url[1]) : undefined
   if (pr === undefined) return { message: [...notes, 'PR の番号を特定できず、Issue の紐付けと状態の更新をしていない。'].join('\n') }
+
   const failed: { n: number; reason: string }[] = []
   for (const n of input.issues ?? []) {
     const reason = await linkIssue($, root, pr, n)

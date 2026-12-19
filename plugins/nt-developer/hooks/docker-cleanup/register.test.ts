@@ -59,11 +59,13 @@ describe('ワークツリーを消すときの compose の片付け', () => {
   })
 
   /** removeWorktree に渡すエンジン。orca rm の結果を rmOk で決める。実行したコマンドを返す。 */
-  function removeEngine(rmOk: boolean): { engine: never; runs: string[][] } {
+  function removeEngine(rmOk: boolean, runStatus?: string): { engine: never; runs: string[][]; deleted: string[] } {
     const runs: string[][] = []
+    const deleted: string[] = []
     const answer = (argv: string[]): string => {
       if (argv[0] === 'git') return argv.includes('status') ? '' : '/main/.git\n'
       if (argv.includes('rm')) return JSON.stringify({ ok: rmOk })
+      if (argv.includes('automations')) return JSON.stringify({ ok: true, result: { runs: runStatus === undefined ? [] : [{ id: 'r', automationId: 'a', status: runStatus, workspaceId: 'repo::/wt' }] } })
       if (argv.includes('orca')) return JSON.stringify({ ok: true, result: { worktrees: [] } })
       if (argv.includes('config')) return JSON.stringify({ name: argv[3] === '/wt' ? 'app-wt' : 'app' })
       return ''
@@ -75,30 +77,43 @@ describe('ワークツリーを消すときの compose の片付け', () => {
           return { exitCode: argv[0] === 'pwd' ? 1 : 0, stdout: answer(argv), stderr: '' }
         },
       },
+      store: {
+        delete: async (key: string) => {
+          deleted.push(key)
+        },
+      },
     } as never
-    return { engine, runs }
+    return { engine, runs, deleted }
   }
 
   test('mod が畳むワークツリーは、orca worktree rm の後に compose を down する', async () => {
-    const { engine, runs } = removeEngine(true)
-    expect(await removeWorktree(engine, '/wt', '/main')).toBe(true)
+    const { engine, runs, deleted } = removeEngine(true)
+    expect((await removeWorktree(engine, '/wt', '/main')).removed).toBe(true)
+    expect(deleted).toEqual(['worktreeParent:/wt'])
     const order = runs.map(a => a.join(' ')).filter(c => c.includes(' down') || c.includes('orca worktree rm'))
     expect(order).toEqual(['env -u ORCA_TERMINAL_HANDLE -u ORCA_PANE_KEY -u ORCA_AGENT_SESSION_ID orca worktree rm --worktree path:/wt --run-hooks --json', 'docker compose -p app-wt down'])
   })
 
   test('自分の会話のワークツリーは、切り離した処理で畳めたときだけ down する', async () => {
     const { engine, runs } = removeEngine(true)
-    expect(await removeWorktree(engine, '/wt', '/main', new Set(), true)).toBe(true)
-    const detached = runs.find(a => a[0] === 'sh')?.join(' ') ?? ''
+    expect((await removeWorktree(engine, '/wt', '/main', new Set(), true)).removed).toBe(true)
+    const detached = runs.find(a => a[0] === 'sh' && a.join(' ').includes('setsid'))?.join(' ') ?? ''
     expect(detached).toContain('orca worktree rm --worktree "path:$WORKTREE" --run-hooks --json | grep -Eq')
     expect(detached).toContain('&& docker compose -p "$PROJECT" down')
     expect(detached).toEndWith('WORKTREE=/wt PROJECT=app-wt')
     expect(runs.some(a => a[0] === 'docker' && a.includes('down'))).toBe(false)
   })
 
+  test('Orca がまだ終わりを記録していない automation の回のワークツリーは、他の会話からは畳まない', async () => {
+    const { engine, runs } = removeEngine(true, 'dispatched')
+    expect((await removeWorktree(engine, '/wt', '/main')).removed).toBe(false)
+    expect(runs.some(a => a.includes('rm'))).toBe(false)
+  })
+
   test('mod が畳めなかったワークツリーは down しない', async () => {
-    const { engine, runs } = removeEngine(false)
-    expect(await removeWorktree(engine, '/wt', '/main')).toBe(false)
+    const { engine, runs, deleted } = removeEngine(false)
+    expect((await removeWorktree(engine, '/wt', '/main')).removed).toBe(false)
+    expect(deleted).toEqual([])
     expect(downs(runs)).toEqual([])
   })
 

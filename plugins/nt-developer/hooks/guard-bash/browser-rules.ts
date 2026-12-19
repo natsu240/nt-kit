@@ -1,23 +1,23 @@
-import { update } from 'claude-code'
 import type { EngineInterface, ToolCallResult } from 'claude-code'
 import type { RecordedTarget } from '../../types'
 import { addStep, markBroken, recordingOf, rememberRefs } from '../browser/recording'
 import { ownPages, resizeTab } from '../browser/tabs'
-import { quotedCommandWords, quotedSimpleCommands, simpleCommands } from '../shell/command'
+import { expandLiteralVars, literalAssignments } from '../shell/assignments'
+import { quotedCommandWords, quotedSimpleCommands } from '../shell/command'
 import { basename } from '../shell/repo'
 import { stripQuoted } from '../shell/strip'
-import { currentTurn } from '../shell/turn'
 import { ORCA_BROWSER } from './skill-commands'
 
-const FAILURES = { plugin: 'nt-developer', key: 'orcaFailures' } as const
 const BROWSER_SUBCOMMANDS = new Set(ORCA_BROWSER.split('|'))
 /** `--page` を取らないブラウザ操作コマンド（`orca agent-context --json` の flags に page が無いもの）。 */
 const WITHOUT_PAGE = new Set(['tab list', 'tab current', 'tab profile list', 'tab profile create', 'tab profile delete'])
-const FAILURE_LIMIT = 2
 
-/** コマンドの中の orca のブラウザ操作を、クォートを外した語の並びで返す。 */
+/** コマンドの中の orca のブラウザ操作を、クォートを外した語の並びで返す。同じコマンドで値の決まる変数（`P=page-1; orca click --page $P`）は値に置き換える。 */
 function orcaBrowserCalls(command: string): string[][] {
-  return quotedSimpleCommands(stripQuoted(command, true)).filter(ws => basename(ws[0] ?? '') === 'orca' && BROWSER_SUBCOMMANDS.has(ws[1] ?? ''))
+  const vars = literalAssignments(command)
+  return quotedSimpleCommands(stripQuoted(command, true))
+    .filter(ws => basename(ws[0] ?? '') === 'orca' && BROWSER_SUBCOMMANDS.has(ws[1] ?? ''))
+    .map(ws => ws.map(w => expandLiteralVars(w, vars)))
 }
 
 /** `--name <値>` か `--name=<値>` の値。 */
@@ -52,27 +52,12 @@ function callDenial(ws: readonly string[], own: readonly string[]): string | und
   return undefined
 }
 
-/** 同じコマンドが続けて失敗した回数が上限に届いていれば拒否文を返す。 */
-async function repeatedFailureDenial($: EngineInterface, agentId: string | undefined, command: string): Promise<string | undefined> {
-  const turn = (await currentTurn($)).index
-  const failure = ((await $.state.get(FAILURES)).value ?? []).find(f => f.agentId === agentId && f.command === command && f.turn === turn)
-  if (failure === undefined || failure.count < FAILURE_LIMIT) return undefined
-  return `🚫 同じ orca コマンドが ${failure.count} 回続けて失敗したので止めた。orca snapshot で今の画面を確かめ、orca wait で描画を待ってから、取り直した @e<番号> で別のコマンドを組め。それでも進めないなら、どこで失敗したかを報告しろ。`
-}
-
 /** orca のブラウザ操作の拒否文を1つ返す。agentId のループ（メインは undefined）が開いたタブだけを操作させる。 */
 export async function orcaBrowserDenial($: EngineInterface, agentId: string | undefined, command: string): Promise<string | undefined> {
   const calls = orcaBrowserCalls(command)
   if (calls.length === 0) return undefined
-  if (simpleCommands(stripQuoted(command)).some(ws => basename(ws[0] ?? '') === 'sleep')) {
-    return '🚫 orca のブラウザ操作と sleep を一緒に打つな。非同期の変化は orca wait --text / --selector / --url / --load networkidle で待て。'
-  }
   const own = await ownPages($, agentId)
-  for (const ws of calls) {
-    const denial = callDenial(ws, own)
-    if (denial !== undefined) return denial
-  }
-  return repeatedFailureDenial($, agentId, command)
+  return calls.map(ws => callDenial(ws, own)).find(d => d !== undefined)
 }
 
 /** orca は失敗すると `--json` の出力の ok を false にする。 */
@@ -144,19 +129,11 @@ async function recordCall($: EngineInterface, ws: readonly string[], stdout: str
   await addStep($, page, { do: sub, flags, ...(Object.keys(targets).length > 0 ? { targets } : {}) })
 }
 
-/** 実行した orca のブラウザ操作の結果から、続けて失敗した回数・`orca viewport` で変えたタブの画面サイズ・browser_open のタブへの操作を記録する。 */
+/** 実行した orca のブラウザ操作の結果から、`orca viewport` で変えたタブの画面サイズ・browser_open のタブへの操作を記録する。 */
 export async function recordOrcaResult($: EngineInterface, agentId: string | undefined, command: string, result: ToolCallResult): Promise<void> {
   const calls = orcaBrowserCalls(command)
   if (calls.length === 0 || result.deny !== undefined) return
-  const turn = (await currentTurn($)).index
   const isFailed = failed(result)
-  await update($, FAILURES, (failures = []) => {
-    const others = failures.filter(f => f.agentId !== agentId)
-    const last = failures.find(f => f.agentId === agentId)
-    if (!isFailed) return last?.command === command ? others : failures
-    const count = last?.command === command && last.turn === turn ? last.count + 1 : 1
-    return [...others, { ...(agentId === undefined ? {} : { agentId }), command, count, turn }]
-  })
   const quoted = quotedCommandWords(stripQuoted(command, true)).filter(ws => basename(ws[0] ?? '') === 'orca' && BROWSER_SUBCOMMANDS.has(ws[1] ?? ''))
   if (isFailed) {
     // どの操作が成功したかは、つないだコマンドの出力からは切り分けられない。

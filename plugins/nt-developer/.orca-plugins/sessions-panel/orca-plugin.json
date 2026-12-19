@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 2,
+  "id": "nt-sessions",
+  "name": "Claude のセッション",
+  "version": "0.7.0",
+  "description": "フォーカス中のワークスペースの Claude Code と Orca の Antigravity チャットのセッション、Claude Code の利用枠、Antigravity CLI（agy）の Gemini の利用枠、子ワークツリーの進捗を右サイドバーに出し、PR とローカルの URL を開くボタンを並べる。Orca に載っている手元の git リポジトリを Claude Code の信頼済みにする。ワークツリーのセットアップが成功したら、セットアップの端末タブを閉じる。",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "nt-sessions",
+        "title": "Claude のセッション",
+        "icon": "agent",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}

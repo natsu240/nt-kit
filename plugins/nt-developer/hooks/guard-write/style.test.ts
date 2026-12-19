@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { hexNotice, workflowDenial } from './style'
+import { workflowDenial } from './style'
 
 const WF = '.github/workflows/ci.yml'
 
@@ -16,14 +16,5 @@ describe('workflow の規約', () => {
     expect(workflowDenial(WF, '', filter(''))).toContain('predicate-quantifier')
     expect(workflowDenial(WF, '', filter("  predicate-quantifier: 'some-with-excludes'\n"))).toBeUndefined()
     expect(workflowDenial(WF, '', "uses: dorny/paths-filter@v3\nwith:\n  filters: |\n    src:\n      - 'src/**'\n")).toBeUndefined()
-  })
-})
-
-describe('hex の直書き', () => {
-  test('スタイルのファイルに新しく書いた hex だけを知らせる', () => {
-    expect(hexNotice('a.vue', [{ old_string: '', new_string: 'color: #fff;' }])).toContain('#fff')
-    expect(hexNotice('a.scss', [{ old_string: 'color: #fff;', new_string: 'color: #fff; margin: 0;' }])).toBeUndefined()
-    expect(hexNotice('a.ts', [{ old_string: '', new_string: "const c = '#fff'" }])).toBeUndefined()
-    expect(hexNotice('a.css', [{ old_string: '', new_string: 'color: var(--text);' }])).toBeUndefined()
   })
 })

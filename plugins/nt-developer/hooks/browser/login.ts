@@ -139,7 +139,7 @@ export async function commandLogin($: EngineInterface, input: LoginInput): Promi
   if ('chrome' in target && !(await isChromeFolder($, target.chrome))) return `headless_chrome_start が作ったフォルダではない: ${target.chrome}`
   const cwd = await $.session.cwd()
   const command = (await localConfig($, cwd)).browser?.login?.command
-  if (!Array.isArray(command) || command.length === 0) return '本体の claude.local.json の browser.login.command に、Cookie を `name=value` の行で出すコマンドの argv（`{user}` は user に置き換わる）が無い。ユーザーに足してもらえ'
+  if (!Array.isArray(command) || command.length === 0) return '本体の claude.local.json の browser.login.command に、Cookie を `name=value` の行で出すコマンドの argv（`{user}` は user に置き換わる）が無い。ユーザーに聞いて書き込め'
   const result = await run($, command.map(arg => arg.replaceAll('{user}', user)), { cwd: (await worktreeRoot($, cwd)) ?? cwd, timeoutMs: 300_000 })
   if (!result.ok) return `ログインのコマンドが失敗した（終了コード ${result.exitCode}）。`
   const cookies = result.stdout.split('\n').flatMap(line => {
@@ -184,7 +184,7 @@ export async function formLogin($: EngineInterface, input: LoginInput): Promise<
   if (!input.url || target === undefined) return 'form: true と url と、page か chrome を渡せ'
   if ('chrome' in target && !(await isChromeFolder($, target.chrome))) return `headless_chrome_start が作ったフォルダではない: ${target.chrome}`
   const form: LoginForm = (await localConfig($, await $.session.cwd())).browser?.login?.form ?? {}
-  if (!form.url || !form.fields || !form.submit) return '本体の claude.local.json の browser.login.form に url（ログイン画面）・fields（入力欄の CSS セレクタと値）・submit（送信ボタンの CSS セレクタ）が無い。ユーザーに足してもらえ'
+  if (!form.url || !form.fields || !form.submit) return '本体の claude.local.json の browser.login.form に url（ログイン画面）・fields（入力欄の CSS セレクタと値）・submit（送信ボタンの CSS セレクタ）が無い。ユーザーに聞いて書き込め'
   await goto($, target, form.url)
   const before = await currentUrl($, target)
   const result = await evaluate($, target, fillAndSubmit(form.fields, form.submit))

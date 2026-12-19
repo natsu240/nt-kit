@@ -2,14 +2,12 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { RecordedStep } from '../../types'
 import { isSkillNamed } from '../shell/records'
 import { basename, browserRulesText, localConfig, resolvePath } from '../shell/repo'
-import { skillGateDenial } from '../shell/skill-gate'
 import { operateChrome, type ChromeAction } from './chrome'
 import { login as loginBy, type LoginInput } from './login'
 import { addStep, dropRecording, dropRecordingsOf, recordingOf, startRecording, writeRecording } from './recording'
 import { replay, type ReplayInput } from './replay'
 import { chromesOf, closeTab, openTab, savePathDenial, screenshot, startChrome, stopChrome, tabsOf } from './tabs'
 import { startVideo, stopVideo } from './video'
-import { denied } from '../otel/denials'
 
 const OPEN_TOOL = 'mcp__nt-developer__browser_open'
 const SCREENSHOT_TOOL = 'mcp__nt-developer__browser_screenshot'
@@ -97,14 +95,28 @@ function chromeStep(input: ChromeAction): RecordedStep {
 }
 
 const SIZE = { width: { type: 'integer' }, height: { type: 'integer' } } as const
+
+/** スマホで撮るときの画面サイズ。変更前後は同じ device で撮らせる。 */
+export const DEVICE_SIZES = { mobile: { width: 393, height: 852 }, 'mobile-small': { width: 375, height: 667 } } as const
+
+type Device = keyof typeof DEVICE_SIZES
 const RECORD = { type: 'string', description: '操作の記録を書き出す JSON の保存先（リポジトリの外）。browser_replay に渡すと同じ操作を流せる' } as const
 
 /** セッションの開始時にブラウザのツールを登録する。 */
 export async function startBrowserTools($: EngineInterface): Promise<void> {
   await $.tool.register({
     name: shortName(OPEN_TOOL),
-    description: 'Orca 内蔵ブラウザで、使い捨てのプロファイルのタブを開いて画面サイズを固定する（既定は claude.local.json の browser.viewport、無ければ 1920×1080）。返る page を orca のブラウザ操作コマンドの --page に付けろ。タブへの操作は記録し、browser_close の record で書き出せる。',
-    inputSchema: { type: 'object', required: ['url'], properties: { url: { type: 'string' }, ...SIZE, worktree: { type: 'string', description: 'タブを付けるワークツリーの絶対パス。省くと Orca の今のワークツリー' } } },
+    description: 'Orca 内蔵ブラウザで、使い捨てのプロファイルのタブを開いて画面サイズを固定する（既定は claude.local.json の browser.viewport、無ければ 1920×1080）。スマホの画面は device で開け。返る page を orca のブラウザ操作コマンドの --page に付けろ。タブへの操作は記録し、browser_close の record で書き出せる。',
+    inputSchema: {
+      type: 'object',
+      required: ['url'],
+      properties: {
+        url: { type: 'string' },
+        ...SIZE,
+        device: { type: 'string', enum: Object.keys(DEVICE_SIZES), description: 'スマホの画面サイズ（mobile は 393×852、mobile-small は 375×667）。width・height より後に効く' },
+        worktree: { type: 'string', description: 'タブを付けるワークツリーの絶対パス。省くと Orca の今のワークツリー' },
+      },
+    },
   })
   await $.tool.register({
     name: shortName(SCREENSHOT_TOOL),
@@ -189,10 +201,11 @@ export async function startBrowserTools($: EngineInterface): Promise<void> {
   })
 }
 
-type ToolInput = { action?: string; url?: string; width?: number; height?: number; worktree?: string; page?: string; path?: string; full?: boolean; folder?: string; record?: string } & Partial<Omit<ChromeAction, 'action'>> & LoginInput
+type ToolInput = { action?: string; url?: string; width?: number; height?: number; device?: string; worktree?: string; page?: string; path?: string; full?: boolean; folder?: string; record?: string } & Partial<Omit<ChromeAction, 'action'>> & LoginInput
 
 async function open($: EngineInterface, agentId: string | undefined, input: ToolInput): Promise<string> {
-  const opened = await openTab($, agentId, input)
+  const device = input.device === undefined ? undefined : DEVICE_SIZES[input.device as Device]
+  const opened = await openTab($, agentId, device === undefined ? input : { ...input, ...device })
   if ('error' in opened) return opened.error
   await startRecording($, agentId, opened.page, { ...(input.url === undefined ? {} : { url: input.url }), width: opened.width, height: opened.height })
   return `page=${opened.page}\n全ての orca のブラウザ操作コマンドに --page ${opened.page} を付けろ。閉じ忘れても、このエージェントの終わり（メインならセッションの終わり）に閉じる。`
@@ -262,7 +275,7 @@ async function handle($: EngineInterface, tool: string, agentId: string | undefi
   }
 }
 
-/** 本体の claude.local.json の browser を、Skill の起動結果と browser-operator の依頼文に渡す節にする。 */
+/** 本体の claude.local.json の browser を、Skill の起動結果・browser_open の結果・browser-operator の依頼文に渡す節にする。 */
 async function browserRulesSection($: EngineInterface): Promise<string> {
   const rules = browserRulesText((await localConfig($, await $.session.cwd())).browser)
   return `## 画面操作の決まり（mod が claude.local.json から読んだ）\n\n${rules || 'browser の設定なし'}`
@@ -283,10 +296,9 @@ export const register: Register = on => {
   on('agent.spawn', { subagentType:'nt-developer:browser-operator' }, async ($, e, next) => next({ ...e, prompt: `${await browserRulesSection($)}\n\n${e.prompt}` })).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: /^mcp__nt-developer__(browser_(open|screenshot|record|close|login|replay)|headless_chrome(_start|_stop)?)$/ }, async ($, e) => {
-    if (!(await $.env.get('NT_UNATTENDED'))) {
-      const gate = await skillGateDenial($, e.agentId, 'browserOperation', 'ブラウザのツール', ['artifact'])
-      if (gate !== undefined) return denied($, e, 'browser', gate)
-    }
-    return { result: await handle($, e.tool, e.agentId, e as unknown as ToolInput) }
+    const result = await handle($, e.tool, e.agentId, e as unknown as ToolInput)
+    if (!e.tool.endsWith('browser_open')) return { result }
+
+    return { result, context: [await browserRulesSection($)] }
   })
 }

@@ -4,7 +4,7 @@ Orca の bot（`BOT` の bot のフォルダ名の bot）が毎日 9:00・13:00�
 
 ## 前提
 
-- `orca bot list` に `BOT` の bot が無ければ `setup.sh install` が出す `ask:` の行に従って作れ
+- `orca bot list` に `BOT` の bot が無ければ `setup.ts install` が出す `ask:` の行に従って作れ
 - `orca bot tools --bot <bot 名>` に nt-setup が出る（bot から `tech_news_sent` を呼ぶため）
 
 ## 聞く値

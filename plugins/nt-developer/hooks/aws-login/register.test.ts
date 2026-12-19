@@ -27,6 +27,7 @@ function awsEngine(on: On, stderr: string, env: Record<string, string> = {}, std
   on('fs.stat', () => ({ deny: 'ENOENT' }))
   on('fs.read', ($, e) => {
     const text = files[e.path]
+
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
   on('process.run', ($, e) => {
@@ -39,7 +40,7 @@ function awsEngine(on: On, stderr: string, env: Record<string, string> = {}, std
     submitted.push(e.text)
     return { text: e.text }
   })
-  on('tool.call', () => ({ result: { stdout, stderr, interrupted: false }, ...(isError ? { isError } : {}) }) as never)
+  on('tool.run', () => ({ result: { stdout, stderr, interrupted: false }, ...(isError ? { isError } : {}) }) as never)
 
   return { clock, logins, submitted }
 }
@@ -59,13 +60,36 @@ function endedEngine(on: On, ended: Record<string, unknown>, stsResult: { ok: bo
     return e.argv.includes('sts') ? ran('', stsResult.ok ? 0 : 255, stsResult.stderr) : ran('')
   })
   on('prompt.submit', ($, e) => ({ text: e.text }))
-  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false, ...ended } }) as never)
+  on('tool.run', () => ({ result: { stdout: '', stderr: '', interrupted: false, ...ended } }) as never)
+
   return { clock, calls }
 }
 
-const bash = async ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command } as never)
+/** tool.run から流す。tool.run で足した知らせは $.tool.call の答えに残らないので、知らせを見るときに使え。 */
+const bash = async ($: Engine, command: string) => $.tool.run({ tool: 'Bash', command } as never)
+/** tool.call から流す。止めるかを見るときに使え。 */
+const call = async ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command } as never)
 
 describe('aws のセッション切れ', () => {
+  test('失敗した結果がセッション切れなら、login を裏で起動した知らせを足す', async ($, on) => {
+    awsEngine(on, '', {}, `aws: [ERROR]: ${EXPIRED}`, false, [], {}, true)
+    const result = await bash($, 'aws --profile acme-dev logs tail /ecs/x')
+    expect(JSON.stringify(result.result)).toContain(EXPIRED)
+    expect(result.context?.join('\n')).toContain('aws --profile acme-dev login')
+  })
+
+  test('サブエージェントの aws でも login を裏で起動する', async ($, on) => {
+    const { logins, clock } = awsEngine(on, EXPIRED)
+    await $.tool.run({ tool: 'Bash', command: 'aws --profile acme-dev logs tail /ecs/x', agentId: 'a-1' } as never)
+    await clock.advance(1)
+    expect(logins).toEqual([['aws', '--profile', 'acme-dev', 'login']])
+  })
+
+  test('無人の実行では login を起動せず、セッション切れとして止まらせる', async ($, on) => {
+    awsEngine(on, EXPIRED, { NT_UNATTENDED: '1' })
+    expect((await bash($, 'aws --profile acme-dev logs tail /ecs/x')).context?.join('\n')).toContain('無人実行ではログインできない')
+  })
+
   test('profile の login を裏で起動し、終わったら次の入力でやり直しを届ける', async ($, on) => {
     const { clock, logins, submitted } = awsEngine(on, EXPIRED)
     const result = await bash($, 'aws --profile acme-dev logs tail /ecs/x')
@@ -112,6 +136,7 @@ describe('aws のセッション切れ', () => {
     ['for ループの変数で渡した（SSO 側でセッションが切れた）', 'for p in acme-dev acme-prd; do aws s3 ls --profile $p; done', 'aws: [ERROR]: The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile.', '', true],
     ['環境変数で渡した', 'aws --profile "$TARGET" s3 ls', EXPIRED, '', false],
     ['profile の指定が無い aws 以外の', 'npx cdk diff dev/S3', '', SDK_SSO_EXPIRED, true],
+    ['ssh の ProxyCommand の aws CLI で使った', 'ssh -f -N -L 13306:db.internal:3306 prd-step', `aws: [ERROR]: ${EXPIRED}\nConnection closed by UNKNOWN port 65535\n`, '', true],
   ] as const) {
     test(`${name} profile が SSO 切れなら、設定ファイルの SSO セッションの login を起動する`, async ($, on) => {
       const { clock, logins, submitted } = awsEngine(on, stderr, HOME, stdout, false, [], ONE_SESSION, isError)
@@ -185,6 +210,29 @@ describe('aws のセッション切れ', () => {
     expect(logins).toEqual([])
   })
 
+  test('profile の無い aws 以外のコマンドが成功した出力の aws CLI の SSO 切れの行では起動しない', async ($, on) => {
+    const { clock, logins } = awsEngine(on, '', HOME, `aws: [ERROR]: ${EXPIRED}\n`, false, [], ONE_SESSION)
+    expect((await bash($, 'cat tunnel.log')).context).toBeUndefined()
+    await clock.advance(1)
+    expect(logins).toEqual([])
+  })
+
+  test('aws 以外のコマンドも、profile を指定して中の aws CLI が SSO 切れで失敗したら login を起動する', async ($, on) => {
+    const { clock, logins } = awsEngine(on, `aws: [ERROR]: ${EXPIRED}\n`, {}, '', false, ['acme-sso'], {}, true)
+    expect((await bash($, './scripts/tunnel.sh --profile acme-sso')).context?.join('\n')).toContain('`aws --profile acme-sso sso login` を裏で起動した')
+    await clock.advance(1)
+    await clock.settle()
+    expect(logins).toEqual([['aws', '--profile', 'acme-sso', 'sso', 'login']])
+  })
+
+  test('aws 以外のコマンドが成功しても、profile を指定して stdout に aws CLI の SSO 切れの行があれば login を起動する', async ($, on) => {
+    const { clock, logins } = awsEngine(on, '', {}, `aws: [ERROR]: ${EXPIRED}\n`, false, ['acme-sso'])
+    expect((await bash($, './scripts/tunnel.sh --profile acme-sso | tee tunnel.log')).context?.join('\n')).toContain('`aws --profile acme-sso sso login` を裏で起動した')
+    await clock.advance(1)
+    await clock.settle()
+    expect(logins).toEqual([['aws', '--profile', 'acme-sso', 'sso', 'login']])
+  })
+
   test('profile を読めない、SSO でないセッション切れには何もしない', async ($, on) => {
     const { clock, logins } = awsEngine(on, 'aws: [ERROR]: Your session has expired. Please reauthenticate.', HOME, '', false, [], ONE_SESSION)
     expect((await bash($, 'aws --profile "$TARGET" s3 ls')).context).toBeUndefined()
@@ -196,8 +244,8 @@ describe('aws のセッション切れ', () => {
     const { clock, logins } = awsEngine(on, EXPIRED, HOME, '', true, ['acme-sso'], ONE_SESSION)
     await bash($, 'aws --profile "$TARGET" s3 ls')
     expect((await bash($, 'aws --profile acme-sso s3 ls')).context?.join('\n')).toContain('既に裏で動いている')
-    expect((await bash($, 'aws --profile acme-sso sso login')).deny).toContain('SSO セッション acme のログイン')
-    expect((await bash($, 'aws --profile acme-dev login')).deny).toBeUndefined()
+    expect((await call($, 'aws --profile acme-sso sso login')).deny).toContain('SSO セッション acme のログイン')
+    expect((await call($, 'aws --profile acme-dev login')).deny).toBeUndefined()
     await clock.advance(1)
     expect(logins).toEqual([['aws', 'sso', 'login', '--sso-session', 'acme']])
   })
@@ -216,10 +264,10 @@ describe('aws のセッション切れ', () => {
     await bash($, 'aws --profile acme-sso s3 ls')
     expect((await bash($, 'aws --profile acme-sso-stg s3 ls')).context?.join('\n')).toContain('既に裏で動いている')
     for (const command of ['aws --profile acme-sso-stg sso login', 'aws sso login --profile acme-sso-stg']) {
-      expect([command, (await bash($, command)).deny]).toEqual([command, expect.stringContaining('二重に起動するな')])
+      expect([command, (await call($, command)).deny]).toEqual([command, expect.stringContaining('二重に起動するな')])
     }
     for (const command of ['aws --profile acme-dev login', 'aws --profile acme-dev sso login']) {
-      expect([command, (await bash($, command)).deny]).toEqual([command, undefined])
+      expect([command, (await call($, command)).deny]).toEqual([command, undefined])
     }
     await clock.advance(1)
     expect(logins).toEqual([['aws', '--profile', 'acme-sso', 'sso', 'login']])
@@ -261,7 +309,7 @@ describe('aws のセッション切れ', () => {
 
   for (const [name, command, stdout] of [
     ['profile の指定が無く SSO セッションも設定ファイルに無い', 'npx cdk diff dev/S3', SDK_SSO_EXPIRED],
-    ['aws-sdk の SSO 切れでない', 'npx cdk diff --profile acme-sso dev/S3', EXPIRED],
+    ['SSO 切れでない', 'npx cdk diff --profile acme-sso dev/S3', 'aws: [ERROR]: An error occurred (AccessDenied) when calling the AssumeRole operation\n'],
     ['SSO 切れの文言がログの本文・grep の結果の中にしか無い', 'AWS_PROFILE=acme-sso rg -n "SSO Token refresh failed" node_modules/aws-sdk', `node_modules/aws-sdk/lib/token/sso_token_provider.js:44:      'SSOTokenProviderFailure: SSO Token refresh failed'\napp: SSOTokenProviderFailure: SSO Token refresh failed\n`],
   ] as const) {
     test(`aws 以外のコマンドで${name}ときは何もしない`, async ($, on) => {
@@ -373,7 +421,7 @@ describe('aws のセッション切れ', () => {
   test('aws login --remote は止める', async ($, on) => {
     awsEngine(on, '')
     for (const command of ['aws --profile acme-dev login --remote', 'AWS_PROFILE=acme-dev aws --region ap-northeast-1 login --remote 2>&1 &', 'aws --debug --profile acme-dev login "--remote"']) {
-      expect([command, (await bash($, command)).deny]).toEqual([command, expect.stringContaining('--remote')])
+      expect([command, (await call($, command)).deny]).toEqual([command, expect.stringContaining('--remote')])
     }
   })
 
@@ -381,17 +429,17 @@ describe('aws のセッション切れ', () => {
     awsEngine(on, EXPIRED, {}, '', true)
     await bash($, 'aws --profile acme-dev s3 ls')
     for (const command of ['aws --profile acme-dev login', 'aws --profile "acme-dev" login', "AWS_PROFILE='acme-dev' aws login", 'aws sso login --profile acme-dev', 'aws --profile acme-dev sso login']) {
-      expect([command, (await bash($, command)).deny]).toEqual([command, expect.stringContaining('二重に起動するな')])
+      expect([command, (await call($, command)).deny]).toEqual([command, expect.stringContaining('二重に起動するな')])
     }
   })
 
   test('hook の login が動いていない・別の profile・aws login / aws sso login 以外は止めない', async ($, on) => {
     awsEngine(on, EXPIRED, {}, '', true)
-    expect((await bash($, 'aws --profile acme-dev login')).deny).toBeUndefined()
-    expect((await bash($, 'aws sso login --profile acme-dev')).deny).toBeUndefined()
+    expect((await call($, 'aws --profile acme-dev login')).deny).toBeUndefined()
+    expect((await call($, 'aws sso login --profile acme-dev')).deny).toBeUndefined()
     await bash($, 'aws --profile acme-dev s3 ls')
     for (const command of ['aws --profile acme-prd login', 'aws sso login --profile acme-prd', 'aws --profile acme-dev sso list-accounts','grep "aws login --remote" notes.md', 'aws --profile acme-dev s3 ls s3://bucket/login']) {
-      expect([command, (await bash($, command)).deny]).toEqual([command, undefined])
+      expect([command, (await call($, command)).deny]).toEqual([command, undefined])
     }
   })
 

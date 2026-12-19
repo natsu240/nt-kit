@@ -23,7 +23,11 @@ export function parseAgentShow(stdout: string): OrcaChat {
   }
 }
 
-/** Orca のセッション ID から Chat の居場所を1分ごとに取り直し、待たずに前の値を返す。Chat のタブ名は最初の発言の後に付け直されるため。 */
+/** Orca のセッション ID から Chat の居場所を1分ごとに取り直し、待たずに前の値を返す。Chat のタブ名は最初の発言の後に付け直されるため。居場所を取れなかったときは前の値を残す。パネルがセッションを出すワークスペースを入れ替えないため。 */
 export function orcaChat($: EngineInterface, orcaSessionId: string, cwd: string, now: number): OrcaChat | undefined {
-  return chatCache.peek(now, async () => parseAgentShow((await run($, ['orca', 'agent', 'show', orcaSessionId, '--json'], cwd)) ?? ''))
+  return chatCache.peek(now, async () => {
+    const chat = parseAgentShow((await run($, ['orca', 'agent', 'show', orcaSessionId, '--json'], cwd)) ?? '')
+    if (!chat.workspaceId) throw new Error('Chat の居場所を取れなかった')
+    return chat
+  })
 }

@@ -1,6 +1,5 @@
 /** orca computer の操作コマンド。 */
 export const COMPUTER_ACTIONS = ['click', 'scroll', 'drag', 'type-text', 'paste-text', 'press-key', 'hotkey', 'set-value', 'perform-secondary-action'] as const
-export type ComputerAction = (typeof COMPUTER_ACTIONS)[number]
 
 /** `orca computer get-app-state` の要素をどこまで返すか。text は文字を含む行、all は全要素、どちらも無ければ操作できる要素だけ。 */
 export type AppStateFilter = { text?: string; all?: boolean }
@@ -116,19 +115,6 @@ export function trimAppStateJson(stdout: string, filter: AppStateFilter = {}, no
     const { lines, total } = filterTree(snapshot.treeText, filter)
     snapshot.treeText = [`表示: ${shownLabel(filter, lines.length, total)}${note}`, ...lines].join('\n')
     return JSON.stringify(parsed, null, 2)
-  } catch {
-    return undefined
-  }
-}
-
-/** `--json` の出力から、要素の一覧の文字列と撮った画面の画像のパスを取り出す。形が違えば undefined。 */
-export function parseScreenshotJson(stdout: string): { treeText?: string; path: string } | undefined {
-  try {
-    const parsed = JSON.parse(stdout) as { result?: { snapshot?: { treeText?: unknown }; screenshot?: { path?: unknown } } }
-    const path = parsed.result?.screenshot?.path
-    if (typeof path !== 'string') return undefined
-    const treeText = parsed.result?.snapshot?.treeText
-    return typeof treeText === 'string' ? { treeText, path } : { path }
   } catch {
     return undefined
   }

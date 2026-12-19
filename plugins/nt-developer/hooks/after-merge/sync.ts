@@ -1,7 +1,8 @@
 import type { EngineInterface } from 'claude-code'
-import { hasLocalChanges, isRemoteBranchGone, liveWorktreePaths, removeWorktree } from '../shell/orca'
+import { fileList, isRemoteBranchGone, liveWorktreePaths, localChanges, removeWorktree } from '../shell/orca'
 import { gh, git, run } from '../shell/process'
 import { worktreeRoot } from '../shell/repo'
+import { stoppedNote } from '../shell/worktree-processes'
 
 /** `git worktree list --porcelain` の各ワークツリーのパスとブランチ。先頭が本体。 */
 export async function worktrees($: EngineInterface, root: string): Promise<{ path: string; branch?: string }[]> {
@@ -15,16 +16,23 @@ export async function worktrees($: EngineInterface, root: string): Promise<{ pat
     .filter(w => w.path !== '')
 }
 
-/** マージした PR の head のワークツリーを、リモートのブランチが消えていれば畳む。本体でマージしたときだけ呼ぶ。 */
+/** マージした PR の head のワークツリーを、リモートのブランチが消えていれば未コミットの変更ごと畳む。本体でマージしたときだけ呼ぶ。 */
 async function foldHeadWorktree($: EngineInterface, root: string, main: string, head: string): Promise<string | undefined> {
   const target = (await worktrees($, root)).find(w => w.branch === head && w.path !== main)?.path
   if (target === undefined || !(await isRemoteBranchGone($, root, head))) return undefined
   const live = await liveWorktreePaths($)
-  if (await removeWorktree($, target, main, live)) return `🧹 ${head} の作業ツリー（${target}）を畳みました`
-  if (await hasLocalChanges($, target)) return `⚠️ ${head} の作業ツリー（${target}）に未コミットの変更が残っているため畳みませんでした。手動で確認してください。`
+  const leftovers = await localChanges($, target)
+  const { removed, stopped } = await removeWorktree($, target, main, live, false, true)
+  const halted = stopped.length === 0 ? '' : `\n${stoppedNote(stopped)}`
+  if (removed) {
+    const discarded = leftovers.length === 0 ? '' : `（残っていた未コミットの変更・未追跡のファイル ${leftovers.length} 件も消しました: ${fileList(leftovers)}）`
+
+    return `🧹 ${head} の作業ツリー（${target}）を畳みました${discarded}${halted}`
+  }
+
   const real = (await run($, ['pwd', '-P'], { cwd: target })).stdout.trim()
   if (live.has(real)) return `⚠️ ${head} の作業ツリー（${target}）は別の会話が端末を開いているため畳みませんでした。その会話を閉じてから手動で畳んでください。`
-  return `⚠️ ${head} の作業ツリー（${target}）を畳めませんでした。手動で確認してください。`
+  return `⚠️ ${head} の作業ツリー（${target}）を畳めませんでした。手動で確認してください。${halted}`
 }
 
 /** 本体のチェックアウトの base を origin に追いつかせる。ワークツリーでマージしたときだけ呼ぶ。 */

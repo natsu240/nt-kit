@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { unreferencedAttachments } from './attach'
 import { atCommandHead, GIT_SUB } from './command'
 import { gitSubcommandWords, isReadonlyGit } from './git-readonly'
-import { outsideSubshells, stripQuoted } from './strip'
+import { stripQuoted } from './strip'
 
 describe('クォートの中身を落とす', () => {
   test('シングル・ダブルクォートの中身を落とし、記号は残す', () => {
@@ -28,10 +28,6 @@ describe('クォートの中身を落とす', () => {
 
   test('エスケープした区切り記号は `_` にする', () => {
     expect(stripQuoted('find . -exec rm {} \\;')).toBe('find . -exec rm {} _')
-  })
-
-  test('サブシェルの中を落とす', () => {
-    expect(outsideSubshells('(cd /tmp && ls); pwd')).toBe('; pwd')
   })
 })
 

@@ -16,6 +16,14 @@ export async function run(
   }
 }
 
+/**
+ * シェルのスクリプトを、Claude Code のプロセスグループから外した新しいセッションで裏に走らせ、すぐ返る。会話の終了時にグループごと送られる SIGTERM は nohup では防げない。macOS には setsid コマンドが無いので perl の POSIX::setsid を使う。
+ */
+export async function detach($: EngineInterface, script: string, args: readonly string[] = [], env?: Record<string, string>): Promise<RunResult> {
+  const launch = 's=$1; shift; perl -e \'use POSIX; setsid; exec @ARGV\' sh -c "$s" sh "$@" </dev/null >/dev/null 2>&1 &'
+  return run($, ['sh', '-c', launch, 'sh', script, ...args], env ? { env } : {})
+}
+
 /** シンボリックリンクを解いた実体のパス。orca と git は別表記の同じ場所を返すことがあるので、実体で突き合わせる。解けなければそのまま返す。 */
 export async function realPath($: EngineInterface, path: string): Promise<string> {
   const r = await run($, ['pwd', '-P'], { cwd: path })

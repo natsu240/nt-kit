@@ -3,7 +3,6 @@ import { isBuilt } from '../artifact-build/build'
 import { iconId, VENDORS } from '../artifact-build/icons'
 import { failedGuard } from '../shell/guard'
 import { askedQuestions, normalizeForMatch } from '../shell/records'
-import { skillGateDenial } from '../shell/skill-gate'
 import { denied } from '../otel/denials'
 
 type ArtifactCall = { action?: string; file_path?: string; asset?: boolean; url?: string; root?: string; type_url?: string; agentId?: string; force?: boolean; capabilities?: Record<string, unknown> }
@@ -79,13 +78,12 @@ async function isTypeDataPublish($: EngineInterface, e: ArtifactCall): Promise<b
   return e.root !== undefined && (await typedRoots($)).includes(e.root)
 }
 
-/** 書き込み系の action を、skill 未起動（メインのループだけ）・組み立てたままでない HTML・公式アイコン無しの構成図なら止める（読み取り系は既存を読んでから直す流れを止めないため通す）。型から作った Artifact のデータファイルの公開は照合しない。 */
+/** 書き込み系の action を、確かめずに押し切る force・組み立てたままでない HTML・公式アイコン無しの構成図なら止める（読み取り系は既存を読んでから直す流れを止めないため通す）。型から作った Artifact のデータファイルの公開は照合しない。 */
 async function artifactDenial($: EngineInterface, e: ArtifactCall): Promise<string | undefined> {
   const action = e.action ?? 'publish'
   if (!WRITING_ACTIONS.has(action)) return undefined
-  const gate = await skillGateDenial($, e.agentId, 'artifact', `Artifact(${action})`)
-  if (gate === undefined && e.force === true && !(await askedDiscard($))) return forceDenial()
-  if (gate !== undefined || action !== 'publish' || e.asset === true || e.file_path === undefined) return gate
+  if (e.force === true && !(await askedDiscard($))) return forceDenial()
+  if (action !== 'publish' || e.asset === true || e.file_path === undefined) return undefined
   if (await isTypeDataPublish($, e)) return undefined
   const html = await $.fs.read(e.file_path).catch(() => undefined)
   if (typeof html !== 'string') return undefined

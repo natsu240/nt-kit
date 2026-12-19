@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import { hasLocalChanges, liveWorktreePaths, removeWorktree } from '../shell/orca'
 import { gh, git, pause, run } from '../shell/process'
 import { branchIssue, issueOf, mainRoot, worktreeRoot } from '../shell/repo'
+import { type StoppedProcess, stoppedNote } from '../shell/worktree-processes'
 import { worktrees } from './sync'
 
 type IssueRef = { number: number; ref: string[] }
@@ -118,7 +119,7 @@ export async function pruneStaleBranches($: EngineInterface, cwd: string): Promi
     const issue = await issueOf($, main, { branch })
     if (issue !== undefined) issueByBranch.set(branch, issue)
   }
-  const report = { removed: [] as string[], dirty: [] as string[], busy: [] as string[], current: [] as string[], unpushed: [] as string[], deleted: [] as string[], skipped: [] as string[], localDeleted: [] as string[], localSkipped: [] as string[] }
+  const report = { removed: [] as string[], dirty: [] as string[], busy: [] as string[], current: [] as string[], unpushed: [] as string[], deleted: [] as string[], skipped: [] as string[], localDeleted: [] as string[], localSkipped: [] as string[], halted: [] as StoppedProcess[] }
   for (const branch of gone) {
     const path = list.find(w => w.branch === branch)?.path
     if (path !== undefined && path === current) {
@@ -132,7 +133,9 @@ export async function pruneStaleBranches($: EngineInterface, cwd: string): Promi
       continue
     }
     if (path !== undefined) {
-      if (await removeWorktree($, path, main, live)) report.removed.push(path)
+      const { removed, stopped } = await removeWorktree($, path, main, live)
+      report.halted.push(...stopped)
+      if (removed) report.removed.push(path)
       else if (await hasLocalChanges($, path)) {
         report.dirty.push(path)
         continue
@@ -170,7 +173,7 @@ export async function pruneStaleBranches($: EngineInterface, cwd: string): Promi
     [report.localDeleted, '一度も push されず、リモートに無いコミットも無いローカルブランチを削除しました'],
     [report.localSkipped, '一度も push されていませんが git branch -d で削除できなかったブランチ（手動確認してください）'],
   ] as const
-  const text = [...lines.filter(([items]) => items.length > 0).map(([items, label]) => `${label}: ${items.join(' ')}`), ...closedIssues]
+  const text = [...lines.filter(([items]) => items.length > 0).map(([items, label]) => `${label}: ${items.join(' ')}`), ...(report.halted.length === 0 ? [] : [stoppedNote(report.halted)]), ...closedIssues]
   return text.length === 0 ? undefined : text.join('\n')
 }
 

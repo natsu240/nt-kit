@@ -1,4 +1,6 @@
-import { atCommandHead, CMD_HEAD, GH_SUB, GIT_SUB, SP } from '../shell/command'
+import { literalAssignments } from '../shell/assignments'
+import { checkWorktreeName } from '../shell/check-worktree'
+import { atCommandHead, CMD_HEAD, GIT_SUB, shellQuote, SP } from '../shell/command'
 import type { Fix } from '../shell/fixes'
 import { isGhBodyPostCommand } from '../shell/patterns'
 import { addPeriods } from '../shell/period'
@@ -6,15 +8,8 @@ import { stripQuoted } from '../shell/strip'
 import { withComputerNoScreenshot, withOrcaComputer } from './desktop'
 import { ORCA_BROWSER } from './skill-commands'
 
-/** 付け忘れると困るフラグ。対象のコマンドに無ければ、コマンドの区間の末尾へ書き足す。 */
+/** 付け忘れると困るフラグ。対象のコマンドに無ければ、コマンドの区間のリダイレクトより前（無ければ末尾）へ書き足す。 */
 const REQUIRED_FLAGS = [
-  {
-    // 初回作成時の取りこぼしだけが問題なので、gh pr edit は対象にしない。
-    target: atCommandHead(`${GH_SUB}pr${SP}+create(${SP}|$)`),
-    present: /(--assignee[ \t=]|-a[ \t])/,
-    flag: '--assignee @me',
-    what: 'gh pr create に担当者を付けた',
-  },
   {
     // 無いとリポジトリに登録した archive フック（Docker のコンテナ・ボリュームの削除等）が黙って飛ばされる。
     target: atCommandHead(`orca${SP}+worktree${SP}+rm(${SP}|$)`),
@@ -31,7 +26,13 @@ const REQUIRED_FLAGS = [
   },
 ] as const
 
-/** start から、クォートの外にある最初の区切り（`;` `&` `|` 改行 `)`）までの位置。 */
+/** `&` がリダイレクト（`2>&1` `>&2` `<&3` `&>` `&>>`）の一部か。 */
+function isRedirectAmpersand(command: string, i: number): boolean {
+  const prev = command[i - 1]
+  return prev === '>' || prev === '<' || command[i + 1] === '>'
+}
+
+/** start から、クォートの外にある最初の区切り（`;` `&` `|` 改行 `)`）までの位置。リダイレクトの `&` は区切りにしない。 */
 function segmentEnd(command: string, start: number): number {
   let quote: string | undefined
   for (let i = start; i < command.length; i++) {
@@ -43,9 +44,36 @@ function segmentEnd(command: string, start: number): number {
     }
     if (c === "'" || c === '"') quote = c
     else if (c === '\\') i++
+    else if (c === '&' && isRedirectAmpersand(command, i)) continue
     else if (c !== undefined && ';&|\n)'.includes(c)) return i
   }
   return command.length
+}
+
+/** start から end までで、クォートの外にある最初のリダイレクト（`>` `>>` `<` `2>` `&>` 等）の始まりの位置。無ければ end。 */
+function redirectStart(command: string, start: number, end: number): number {
+  let quote: string | undefined
+  for (let i = start; i < end; i++) {
+    const c = command[i]
+    if (quote !== undefined) {
+      if (c === quote) quote = undefined
+      else if (c === '\\' && quote === '"') i++
+      continue
+    }
+    if (c === "'" || c === '"') quote = c
+    else if (c === '\\') i++
+    else if (c === '>' || c === '<') {
+      let head = i
+      if (command[head - 1] === '&') head--
+      else {
+        while (head > start && /[0-9]/.test(command[head - 1] ?? '')) head--
+        if (head < i && !/[ \t]/.test(command[head - 1] ?? '')) head = i
+      }
+
+      return head
+    }
+  }
+  return end
 }
 
 /** position がクォートの中か。 */
@@ -144,6 +172,100 @@ function withoutGitMvForce(command: string): { command: string; fixes: Fix[] } {
   return { command: out, fixes }
 }
 
+const DELETE_HEAD = new RegExp(`${CMD_HEAD}(rm|rmdir|unlink|shred)(?=${SP}|$)`, 'gm')
+const PLAIN_PATH = /^\/[A-Za-z0-9_.\/@%+=:,~-]+$/
+export const DELETE_PATH_FIX = '削除するパスの変数を、同じコマンドで代入した絶対パスに置き換えた'
+
+/**
+ * rm 等の引数の `$NAME`・`${NAME}` を、同じコマンドで1つの絶対パスだけを代入した変数ならその値に置き換える。
+ *
+ * Claude Code 本体の安全確認は、変数の展開だけで組んだ削除パスに確認プロンプトを出す。値が空白・glob 文字を含む変数とクォートの中・ヒアドキュメントの本文の rm は置き換えない。
+ */
+function withLiteralDeletePaths(command: string): { command: string; fixes: Fix[] } {
+  const vars = new Map([...literalAssignments(command)].filter(([, value]) => PLAIN_PATH.test(value)))
+  if (vars.size === 0) return { command, fixes: [] }
+  const bodies = heredocBodies(command)
+  const ranges: [number, number][] = []
+  for (const m of command.matchAll(DELETE_HEAD)) {
+    const start = m.index + m[0].length
+    if (isQuotedAt(command, start) || bodies.some(([from, to]) => from <= start && start < to)) continue
+    ranges.push([start, segmentEnd(command, start)])
+  }
+  let out = command
+  const fixes: Fix[] = []
+  for (const [start, end] of ranges.reverse()) {
+    const before = out.slice(start, end)
+    const after = before.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (ref, braced: string | undefined, bare: string | undefined) => vars.get(braced ?? bare ?? '') ?? ref)
+    if (after === before) continue
+    out = `${out.slice(0, start)}${after}${out.slice(end)}`
+    fixes.unshift({ path: 'command', what: DELETE_PATH_FIX, before: before.trim(), after: after.trim() })
+  }
+
+  return { command: out, fixes }
+}
+
+const CLAUDE_HEAD = new RegExp(`${CMD_HEAD}claude(?=${SP})`, 'gm')
+export const CHECK_WORKTREE_FIX = 'claude -p を使い捨てのワークツリーの Orca のチャットで起動する形にした'
+
+/** claude -p の書き換えで作る使い捨てのワークツリーの名前の出し方と、Orca のサイドバーで親にするワークツリー。 */
+export type CheckLaunch = { name: () => string; parent?: string | undefined }
+
+/** クォートの外の空白で語に分ける。クォート記号は残す。 */
+function rawWords(text: string): string[] {
+  const out: string[] = []
+  let current = ''
+  let quote: string | undefined
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] ?? ''
+    if (quote !== undefined) {
+      current += c
+      if (c === quote) quote = undefined
+      else if (c === '\\' && quote === '"') current += text[++i] ?? ''
+    } else if (c === ' ' || c === '\t') {
+      if (current !== '') out.push(current)
+      current = ''
+    } else {
+      if (c === "'" || c === '"') quote = c
+      current += c
+    }
+  }
+  if (current !== '') out.push(current)
+  return out
+}
+
+/** `claude` の引数が `-p`（`--print`）とプロンプト1つだけなら、そのプロンプトをクォートごと返す。 */
+function printPrompt(args: readonly string[]): string | undefined {
+  if (args.length !== 2 || !args.some(a => a === '-p' || a === '--print')) return undefined
+  const prompt = args.find(a => a !== '-p' && a !== '--print')
+  return prompt === undefined || prompt.startsWith('-') ? undefined : prompt
+}
+
+/** プロンプトを引数で渡す `claude -p` を、使い捨ての子ワークツリーを作ってそこの Orca のチャットで起動する `orca worktree create` にする。パイプ・リダイレクトで入出力をつなぐもの・他の引数を付けたものは対象外。 */
+function withCheckWorktree(command: string, launch: CheckLaunch): { command: string; fixes: Fix[] } {
+  const bodies = heredocBodies(command)
+  const spans = [...command.matchAll(CLAUDE_HEAD)].flatMap(m => {
+    const head = m.index + m[0].lastIndexOf('claude')
+    if (isQuotedAt(command, head) || bodies.some(([from, to]) => from <= head && head < to)) return []
+    if (/(^|[^|])\|$/.test(stripQuoted(command.slice(0, head)).trimEnd())) return []
+    const end = segmentEnd(command, head)
+    const segment = command.slice(head, end).trimEnd()
+    if (/[<>]/.test(stripQuoted(segment))) return []
+    const prompt = printPrompt(rawWords(segment).slice(1))
+    if (prompt === undefined) return []
+    return [{ head, end: head + segment.length, prompt }]
+  })
+  let out = command
+  const fixes: Fix[] = []
+  const parent = launch.parent === undefined ? '' : ` --parent-worktree ${shellQuote(`path:${launch.parent}`)}`
+  for (const { head, end, prompt } of spans.reverse()) {
+    const before = out.slice(head, end)
+    const after = `orca worktree create --name ${launch.name()} --agent claude --surface chat --prompt ${prompt}${parent} --json`
+    out = `${out.slice(0, head)}${after}${out.slice(end)}`
+    fixes.unshift({ path: 'command', what: CHECK_WORKTREE_FIX, before, after })
+  }
+  return { command: out, fixes }
+}
+
 const BODY_ARG = /(?<=[ \t])(?:--body[ \t=]|-b[ \t]|(?:-f|-F|--field|--raw-field)[ \t]+body=)[ \t]*(['"])/g
 
 /** quote の開きの直後の start から、閉じるクォートの位置。 */
@@ -191,8 +313,8 @@ function withGhBodyPeriods(command: string): { command: string; fixes: Fix[] } {
   return { command: out, fixes }
 }
 
-/** 付け忘れのフラグ・TZ を書き足し、git mv の上書きの指定を外し、画面操作を orca computer にして操作のスクリーンショットを止めたコマンドと、直した箇所。クォートの中に書いただけの語では直さない。 */
-export function rewriteBashCommand(command: string): { command: string; fixes: Fix[] } {
+/** 付け忘れのフラグ・TZ を書き足し、claude -p を使い捨てのワークツリーのチャットでの起動にし、git mv の上書きの指定を外し、画面操作を orca computer にして操作のスクリーンショットを止め、削除パスの変数を値にしたコマンドと、直した箇所。クォートの中に書いただけの語では直さない。 */
+export function rewriteBashCommand(command: string, launch: CheckLaunch = { name: checkWorktreeName }): { command: string; fixes: Fix[] } {
   const desktop = withOrcaComputer(command)
   const quiet = withComputerNoScreenshot(desktop.command)
   let out = quiet.command
@@ -204,13 +326,15 @@ export function rewriteBashCommand(command: string): { command: string; fixes: F
     const end = segmentEnd(out, m.index + m[0].length)
     const segment = stripQuoted(out.slice(m.index, end))
     if (rule.present.test(segment)) continue
-    const before = out.slice(m.index, end).trimEnd()
+    const before = out.slice(m.index, redirectStart(out, m.index, end)).trimEnd()
     out = `${out.slice(0, m.index)}${before} ${rule.flag}${out.slice(m.index + before.length)}`
     fixes.push({ path: 'command', what: rule.what, before, after: `${before} ${rule.flag}` })
   }
-  const json = withOrcaJson(out)
+  const chat = withCheckWorktree(out, launch)
+  const json = withOrcaJson(chat.command)
   const dated = withTokyoDate(json.command)
   const moved = withoutGitMvForce(dated.command)
   const periods = withGhBodyPeriods(moved.command)
-  return { command: periods.command, fixes: [...fixes, ...json.fixes, ...dated.fixes, ...moved.fixes, ...periods.fixes] }
+  const deletes = withLiteralDeletePaths(periods.command)
+  return { command: deletes.command, fixes: [...fixes, ...chat.fixes, ...json.fixes, ...dated.fixes, ...moved.fixes, ...periods.fixes, ...deletes.fixes] }
 }

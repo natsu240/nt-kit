@@ -131,24 +131,23 @@ describe('帯の組み立て', () => {
     expect(buildBand(base)).toHaveLength(2)
   })
 
-  test('リンクは種類と番号だけを出す', () => {
+  test('リンクはローカルと PR の種類と番号だけを出す', () => {
     const items = linkItems({
       appUrl: 'http://localhost:8001',
-      issue: { number: '1136', url: 'https://github.com/o/r/issues/1136', title: '題名' },
       pr: { number: '1137', url: 'https://github.com/o/r/pull/1137', title: '題名' },
     })
-    expect(items.map(i => i[0]?.text)).toEqual(['🌐 ローカル', '📌 Issue #1136', '🔀 PR #1137'])
+    expect(items.map(i => i[0]?.text)).toEqual(['🌐 ローカル', '🔀 PR #1137'])
     expect(linkItems({ appUrl: 'localhost:8001' })).toEqual([])
   })
 
   test('パネル向けのリンクは種類と行き先を持つ', () => {
     const links = panelLinks({
       appUrl: 'http://localhost:8001',
-      issue: { number: '1136', url: 'https://github.com/o/r/issues/1136', title: '題名' },
+      pr: { number: '1137', url: 'https://github.com/o/r/pull/1137', title: '題名' },
     })
     expect(links).toEqual([
       { kind: 'app', target: 'http://localhost:8001' },
-      { kind: 'issue', label: '#1136', title: '題名', target: 'https://github.com/o/r/issues/1136' },
+      { kind: 'pr', label: '#1137', title: '題名', target: 'https://github.com/o/r/pull/1137' },
     ])
   })
 })
@@ -184,7 +183,7 @@ describe('mod の動き', () => {
     }
 
     stubEngine(on)
-    on('env.get', ($, e) => ({ value: e.name in env ? env[e.name] : '/home' }))
+    on('env.get', ($, e) => ({ value: e.name in env ? env[e.name] : e.name === 'CLAUDE_CODE_SESSION_ID' ? undefined : '/home' }))
     on('session.model', () => ({ value: 'claude-opus-5-5' }))
     on('session.cwd', () => ({ value: '/repo' }))
     on('session.version', () => ({ value: { version: '2.1.302' } }))
@@ -213,6 +212,22 @@ describe('mod の動き', () => {
     await clock.advance(1000)
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
     expect(await ui.find({ type: 'Text', text: /📊 7d: 40% → 85%/ })).toBeDefined()
+  })
+
+  test('7日枠の勤務日と休みの日の消費の比は Antigravity を除いた api_request で数える', async ($, on) => {
+    const clock = mock.clock(on, { now: wednesday * 1000 })
+    stubSession(on, sevenDay)
+    const bodies: string[] = []
+    on('http.fetch', ($, e) => {
+      if (e.url.endsWith('/logs-generic.otel-default/_search')) bodies.push((e.init?.body as string | undefined) ?? '')
+      return response(500)
+    })
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await clock.advance(1000)
+    await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const query = JSON.parse(bodies[0] ?? '{}').query.bool
+    expect(query.filter[0]).toEqual({ term: { event_name: 'api_request' } })
+    expect(query.must_not).toContainEqual({ term: { 'resource.attributes.service.name.keyword': 'antigravity' } })
   })
 
   test('7日枠は claude-days-off の休みの日を除いた勤務日へ伸ばす', async ($, on) => {
@@ -371,6 +386,20 @@ describe('mod の動き', () => {
     expect(file.cacheExpiresAt).toBeUndefined()
     expect(file.band).toBeUndefined()
     expect(file.panel).toMatchObject({ context: { percent: 1, tokens: 1500, window: 200000 }, fiveHour: { percent: 23.5, resetsAt: 1_018_000 } })
+  })
+
+  test('Chat の中で起動した claude は、親の Chat の ID を受け継いでいてもパネル向けの JSON を書かない', async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 })
+    stubSession(on, [], { HOME: '/home', ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'chat-1', CLAUDE_CODE_SESSION_ID: 'parent' })
+    on('http.fetch', () => response(500))
+    const writes: string[] = []
+    on('fs.write', ($, e) => {
+      writes.push(e.path)
+      return { value: undefined }
+    })
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: true })
+    await clock.advance(3000)
+    expect(writes.filter(w => w.includes('/statusline/'))).toEqual([])
   })
 
   test('Orca の Chat UI のセッションは、Orca に問い合わせたワークスペースとタブ名を書き、1分ごとに取り直す', async ($, on) => {

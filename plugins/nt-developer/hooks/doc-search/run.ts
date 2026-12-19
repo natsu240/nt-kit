@@ -1,7 +1,8 @@
 import type { EngineInterface } from 'claude-code'
 import type { FoundDoc, NkDeveloperMcpText, NkDeveloperSearch } from '../../types'
-import { ReviewCancelled } from '../deep-review/agents'
+import { AgentCancelled } from '../shell/agents'
 import { searchConversation } from '../otel/conversation'
+import { googleAccount } from '../shell/google-account'
 import { callWhenConnected, mcpText } from '../shell/mcp'
 import { run } from '../shell/process'
 import { basename, mainRoot, originOwnerRepo } from '../shell/repo'
@@ -9,14 +10,11 @@ import {
   assertParsed,
   formatResults,
   interleave,
-  keywordPrompt,
   parseChat,
   parseConversations,
   parseDrive,
   parseGithub,
   parseGmail,
-  parseKeywords,
-  reviewSearchFailure,
   savedOutputPath,
   sourceResult,
   SOURCES,
@@ -42,15 +40,6 @@ export type SearchOptions = { from?: string; to?: string; waitSeconds?: number; 
 /** project は OTel のログの resource.attributes.project と同じ、本体のチェックアウトのフォルダ名（git 管理外なら cwd のフォルダ名）の空白を `_` にした値。 */
 type Context = { keywords: readonly string[]; options: SearchOptions; google: string; owner: string; cwd: string; session: string; project: string }
 
-/** google-workspace の MCP に保存した資格情報のうち、最後に更新したアカウント。 */
-async function googleAccount($: EngineInterface): Promise<string> {
-  const dir = `${(await $.env.get('HOME')) ?? ''}/.google_workspace_mcp/credentials`
-  const entries = (await $.fs.list(dir).catch(() => [])).filter(e => e.name.endsWith('.json') && e.name !== 'oauth_states.json')
-  const stats = await Promise.all(entries.map(async e => ({ name: e.name.replace(/\.json$/, ''), mtime: (await $.fs.stat(`${dir}/${e.name}`).catch(() => undefined))?.mtimeMs ?? 0 })))
-
-  return stats.sort((a, b) => b.mtime - a.mtime)[0]?.name ?? ''
-}
-
 /** 候補のサーバーを順に呼んで本文を返す。答えが大きすぎてファイルに保存されたら、その中身を返す。 */
 export async function callMcp($: EngineInterface, servers: readonly string[], tool: string, args: Record<string, unknown>, options: SearchOptions): Promise<string> {
   const result = await callWhenConnected($, { servers, tool, args }, options.signal, options.waitSeconds ?? 0)
@@ -73,7 +62,7 @@ export async function mcpTextOf($: EngineInterface, e: { servers: readonly strin
 
     return { text: saved === undefined ? text : await $.fs.read(saved) }
   } catch (error) {
-    if (error instanceof ReviewCancelled) return { text: '', failure: error.message, cancelled: true }
+    if (error instanceof AgentCancelled) return { text: '', failure: error.message, cancelled: true }
 
     return { text: '', failure: String(error instanceof Error ? error.message : error) }
   }
@@ -136,7 +125,7 @@ async function searchOneWithRetry($: EngineInterface, source: SourceId, keyword:
   try {
     return await searchOne($, source, keyword, c)
   } catch (error) {
-    if (error instanceof ReviewCancelled) throw error
+    if (error instanceof AgentCancelled) throw error
 
     return searchOne($, source, keyword, c)
   }
@@ -152,7 +141,7 @@ async function searchSource($: EngineInterface, source: SourceId, c: Context): P
 
     return sourceResult(source, interleave(lists))
   } catch (error) {
-    if (error instanceof ReviewCancelled) throw error
+    if (error instanceof AgentCancelled) throw error
 
     return sourceResult(source, [], String(error instanceof Error ? error.message : error).slice(0, 300))
   }
@@ -179,22 +168,4 @@ export async function searchAll($: EngineInterface, keywords: readonly string[],
   const { signal, ...period } = options
 
   return $.nkDeveloper.search({ keywords: [...keywords], ...period }, { signal })
-}
-
-/** レビューの対象の文章から検索語を出して全部の情報源を探す。検索語が出ない・MCP の情報源が1つでも探せなければ、中止の理由を返す。 */
-export async function searchForReview($: EngineInterface, context: string, signal?: AbortSignal): Promise<{ text: string } | { abort: string }> {
-  const keywords = await suggestKeywords($, context)
-  if (keywords.length === 0) return { abort: '資料を探す検索語を Haiku で出せなかった' }
-
-  const results = await searchAll($, keywords, { waitSeconds: 120, signal })
-  const failure = reviewSearchFailure(results)
-
-  return failure === undefined ? { text: formatResults(keywords, results) } : { abort: failure }
-}
-
-/** 文脈から Haiku に検索語を出させる。答えが無い・読めなければ空。 */
-export async function suggestKeywords($: EngineInterface, context: string): Promise<string[]> {
-  const answer = await $.model.complete({ model: 'haiku', prompt: keywordPrompt(context), maxTokens: 200 })
-
-  return answer.isAnswered ? parseKeywords(answer.text) : []
 }

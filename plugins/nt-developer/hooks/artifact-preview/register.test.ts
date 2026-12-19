@@ -15,7 +15,7 @@ describe('artifact_preview', () => {
 
     expect((await call({ path: '/s/verify.html' })).result).toBe('確認用の URL: http://localhost:8931/verify.html')
     expect(spawned[0]?.[0]).toBe('node')
-    expect(spawned[0]?.[1]).toMatch(/\/hooks\/artifact-preview\/server\.mjs$/)
+    expect(spawned[0]?.[1]).toMatch(/\/hooks\/artifact-preview\/server\.ts$/)
     expect(spawned[0]?.slice(2)).toEqual(['8931', '/s'])
     expect((await call({ stop: true })).result).toBe('確認用サーバーを止めた')
     expect((await call({ stop: true })).result).toBe('動いている確認用サーバーは無い')

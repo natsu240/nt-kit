@@ -148,31 +148,3 @@ describe('公開の競合と投票', () => {
     expect(sent.map(c => c.capabilities)).toEqual([{ artifact: {} }, undefined])
   })
 })
-
-describe('artifact skill の起動', () => {
-  test('未起動の書き込み系は止め、読み取り系とサブエージェントは通す', async ($, on) => {
-    artifactEngine(on)
-    expect(await publish($, { file_path: '/r/report.html' })).toContain('artifact skill が未起動')
-    expect(await publish($, { action: 'upload_asset', file_path: '/r/a.png' })).toBeDefined()
-    expect(await publish($, { action: 'read', url: 'https://x' })).toBeUndefined()
-    expect(await publish($, { action: 'list' })).toBeUndefined()
-    expect(await publish($, { file_path: '/r/report.html', agentId: 'a1' })).toBeUndefined()
-  })
-
-  test('artifact-design だけでは通さず、プラグイン名なしの artifact なら通す', async ($, on) => {
-    artifactEngine(on)
-    await $.tool.call({ tool: 'Skill', skill: 'artifact-design' })
-    expect(await publish($, { file_path: '/r/report.html' })).toBeDefined()
-    await $.tool.call({ tool: 'Skill', skill: 'artifact' })
-    expect(await publish($, { file_path: '/r/report.html' })).toBeUndefined()
-  })
-})
-
-describe('ScheduleWakeup', () => {
-  test('予約は止め、stop: true だけ通す', async ($, on) => {
-    artifactEngine(on)
-    expect((await $.tool.call({ tool: 'ScheduleWakeup', delaySeconds: 600, prompt: 'x', reason: 'y' } as never)).deny).toContain('予約するな')
-    expect((await $.tool.call({ tool: 'ScheduleWakeup', stop: false } as never)).deny).toBeDefined()
-    expect((await $.tool.call({ tool: 'ScheduleWakeup', stop: true } as never)).deny).toBeUndefined()
-  })
-})

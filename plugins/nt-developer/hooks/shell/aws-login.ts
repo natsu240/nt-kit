@@ -2,6 +2,8 @@ import { update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { awsProfileDenial, awsProfiles } from '../guard-bash/aws'
 import { atCommandHead, NSP, quotedCommandWords, SP } from './command'
+import { toast } from './chat-ui'
+import { submitOrHold } from './deliver'
 import { run } from './process'
 
 const LOGINS = { plugin: 'nt-developer', key: 'awsLogins' } as const
@@ -128,8 +130,10 @@ async function launchLogin($: EngineInterface, target: LoginTarget): Promise<str
     const r = await run($, argv, { timeoutMs: LOGIN_TIMEOUT_MS })
     await update($, LOGINS, (list = []) => list.filter(l => l.profile !== profile || l.session !== session))
     const text = r.ok ? `AWS（${label}）のログインが終わった。セッション切れで失敗した操作をやり直せ。` : `AWS（${label}）のログインが失敗した。ユーザーにそのまま報告しろ:\n${r.stderr}`
-    await $.prompt.submit({ text })
+    await submitOrHold($, text)
   })
+
+  void toast($, `AWS（${label}）のセッションが切れたので、Chrome にログイン画面を開いた。ログインしてください`)
 
   return `AWS（${label}）のセッションが切れていたので、\`${command}\` を裏で起動した（Chrome にログイン画面が開く）。ユーザーにログインを頼み、終わったら次の入力で知らせるので、待て。自分で \`aws login\`・\`aws sso login\` を起動するな。`
 }
@@ -152,7 +156,7 @@ export async function awsLoginDenial($: EngineInterface, command: string): Promi
   const login = running.find(l => l.profile !== undefined && profiles.includes(l.profile)) ?? (await sameSessionLogin($, running, profiles))
   if (login === undefined) return undefined
 
-  return `🚫 hook が起動した ${loginLabel(login)} のログイン（\`aws login\` か \`aws sso login\`）が裏で動いている。二重に起動するな。ログイン画面が開かない・真っ白なら、ユーザーに Chrome でそのタブを再読み込みしてもらい、それでも出なければそのまま報告して止まれ。`
+  return `🚫 hook が起動した ${loginLabel(login)} のログイン（\`aws login\` か \`aws sso login\`）が裏で動いている。二重に起動するな。ログイン画面が開かない・真っ白なら、\`orca computer\` で Chrome のそのタブを再読み込みし、それでも出なければそのまま報告して止まれ。`
 }
 
 /** 動いている login のうち、コマンドの profile と同じ `sso_session` のもの。 */

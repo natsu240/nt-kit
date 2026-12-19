@@ -97,7 +97,7 @@ export function formatReport(rows: readonly WeekRow[]): string {
   if (latest === undefined || latest.complaints.length === 0) return [...lines, '直近の週に長さの不満は無かった。'].join('\n')
 
   const sessions = [...new Map(latest.complaints.map(p => [p.sessionId, p])).values()].slice(0, SESSION_LIMIT)
-  lines.push('', `${date(latest.start)}〜 の週に長さの不満を言ったセッション（中身は session_read で読み、直すかは /gripe で決める）:`)
+  lines.push('', `${date(latest.start)}〜 の週に長さの不満を言ったセッション（中身は session_read で読め）:`)
   for (const p of sessions) lines.push(`- ${jstMinute(p.at)} ${p.project} ${p.sessionId}`)
 
   return lines.join('\n')

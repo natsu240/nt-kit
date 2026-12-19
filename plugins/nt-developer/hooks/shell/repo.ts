@@ -124,7 +124,6 @@ export async function worktreeBaseBranch($: EngineInterface, dir: string, branch
 export type LoginForm = { url?: string; fields?: Record<string, string>; submit?: string }
 
 export type LocalConfig = {
-  skipConfirm?: { sessionSplit?: boolean }
   worktree?: {
     use?: boolean
     enforce?: boolean
@@ -170,11 +169,6 @@ export function branchIssue(branch: string): number | undefined {
   return n === undefined ? undefined : Number(n)
 }
 
-/** git 設定 `branch.<名前>.issue` に branch の Issue の番号を書き、issue が無ければ消す。ブランチがまだ無くても書け、ブランチを消すと git が一緒に消す。 */
-export async function recordBranchIssue($: EngineInterface, dir: string, branch: string, issue: number | undefined): Promise<void> {
-  await git($, dir, issue === undefined ? ['config', '--unset', `branch.${branch}.issue`] : ['config', `branch.${branch}.issue`, String(issue)])
-}
-
 /**
  * branch（省くと dir の今のブランチ）の Issue の番号。ブランチ名 `issue-<番号>`、git 設定 `branch.<名前>.issue` の順に引き、pr が true ならブランチの開いている PR の Development 欄の Issue も引く。
  */
@@ -191,30 +185,4 @@ export async function issueOf($: EngineInterface, dir: string, opts: { branch?: 
   const r = await gh($, dir, ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'closingIssuesReferences', '-q', '.[0].closingIssuesReferences[0].number'], 30_000)
   const linked = Number(r.stdout.trim())
   return r.ok && Number.isInteger(linked) && linked > 0 ? linked : undefined
-}
-
-export type PlanRef = { kind: 'issue'; number: number; root: string }
-
-/** dir の作業の計画の Issue。ブランチ名・git 設定の Issue、（pr が false でなければ）ブランチの PR の Issue の順に引く。 */
-export async function findPlan($: EngineInterface, dir: string, opts: { pr?: boolean } = {}): Promise<PlanRef | undefined> {
-  const root = await worktreeRoot($, dir)
-  if (root === undefined) return undefined
-
-  const branch = await currentBranch($, dir)
-  const issue = branch === undefined ? undefined : await issueOf($, dir, { branch, pr: opts.pr !== false })
-
-  return issue === undefined ? undefined : { kind: 'issue', number: issue, root }
-}
-
-export async function readPlan($: EngineInterface, plan: PlanRef): Promise<string | undefined> {
-  const r = await gh($, plan.root, ['issue', 'view', String(plan.number), '--json', 'body', '--jq', '.body'], 30_000)
-
-  return r.ok ? r.stdout : undefined
-}
-
-/** dir の作業の計画の本文。特定できなければ undefined。PR の Development 欄の Issue は計画を書いていないことがあるので引かない。 */
-export async function lookupPlanBody($: EngineInterface, dir: string): Promise<string | undefined> {
-  const plan = await findPlan($, dir, { pr: false })
-
-  return plan === undefined ? undefined : readPlan($, plan)
 }

@@ -129,13 +129,6 @@ const MAIL = { role: 'textbox', name: 'メール' }
 const closed = (runs: string[][]) => runs.filter(a => a[1] === 'tab' && (a[2] === 'close' || a[3] === 'delete')).map(a => a.slice(1, 5).join(' '))
 
 describe('ブラウザのツール', () => {
-  test('browser-operation か artifact を起動するまでメインのループでは使えない', async ($, on) => {
-    browserEngine(on)
-    expect((await use($, 'browser_open', { url: 'https://x' })).deny).toContain('browser-operation skill')
-    expect((await use($, 'browser_open', { url: 'https://x', agentId: 'a1' })).deny).toBeUndefined()
-    await $.tool.call({ tool: 'Skill', skill: 'artifact' })
-    expect((await use($, 'browser_open', { url: 'https://x' })).deny).toBeUndefined()
-  })
 
   test('使い捨てのプロファイルでタブを開いて画面サイズを固定し、page だけを返す', async ($, on) => {
     const runs = browserEngine(on)
@@ -143,6 +136,13 @@ describe('ブラウザのツール', () => {
     const result = await use($, 'browser_open', { url: 'https://x', width: 393, height: 852 })
     expect(String(result.result)).toContain('page=p1')
     expect(runs.find(a => a[1] === 'viewport')).toEqual(['orca', 'viewport', '--width', '393', '--height', '852', '--page', 'p1', '--json'])
+  })
+
+  test('device を渡せばスマホの画面サイズで開く', async ($, on) => {
+    const runs = browserEngine(on)
+    await $.tool.call({ tool: 'Skill', skill: 'browser-operation' })
+    await use($, 'browser_open', { url: 'https://x', device: 'mobile-small' })
+    expect(runs.find(a => a[1] === 'viewport')).toEqual(['orca', 'viewport', '--width', '375', '--height', '667', '--page', 'p1', '--json'])
   })
 
   test('worktree を渡せばそのワークツリーにタブを付け、省けば付けない', async ($, on) => {
@@ -371,7 +371,7 @@ describe('ブラウザのツール', () => {
     await $.tool.call({ tool: 'Skill', skill: 'browser-operation' })
     await use($, 'headless_chrome_start')
     expect(String((await use($, 'browser_login', { command: true, user: 'a@x', url: 'http://localhost/home', chrome: '/tmp/headless-chrome.x' })).result)).toBe('ログインした: https://x/home')
-    expect(runs.find(a => a[0] === 'node' && a[3] === 'cookie')).toEqual(['node', expect.stringContaining('cdp.mjs'), '/tmp/headless-chrome.x', 'cookie', 'session', 'localhost'])
+    expect(runs.find(a => a[0] === 'node' && a[3] === 'cookie')).toEqual(['node', expect.stringContaining('cdp.ts'), '/tmp/headless-chrome.x', 'cookie', 'session', 'localhost'])
   })
 
   test('command のコマンドが失敗したら、出力も Cookie の値も返さない', async ($, on) => {
@@ -557,7 +557,7 @@ describe('操作の記録と再生', () => {
     expect(runs.some(a => a[1] === 'tab' && a[2] === 'create')).toBe(false)
   })
 
-  test('chrome: true なら headless の Chrome で、role と name の操作を cdp.mjs の act で流して止める', async ($, on) => {
+  test('chrome: true なら headless の Chrome で、role と name の操作を cdp.ts の act で流して止める', async ($, on) => {
     const files = new Map([
       ['/s/r.json', recordingOf([{ do: 'fill', flags: { '--value': 'a@x' }, targets: { '--element': MAIL } }, { do: 'keypress', flags: { '--key': 'Enter' } }, { do: 'screenshot', file: 'a.png' }])],
     ])
@@ -727,7 +727,7 @@ describe('画面操作の決まりの受け渡し', () => {
       return { model: 'haiku', agentId: 'a1' }
     })
     await $.agent.spawn({ prompt: '撮って', subagentType: 'nt-developer:browser-operator' } as never)
-    await $.agent.spawn({ prompt: '調べて', subagentType: 'nt-developer:explorer' } as never)
+    await $.agent.spawn({ prompt: '調べて', subagentType: 'Explore' } as never)
     expect(prompts[0]).toMatch(/^## 画面操作の決まり[\s\S]*https:\/\/x\/login[\s\S]*\n\n撮って$/)
     expect(prompts[0]).not.toContain('secret')
     expect(prompts[1]).toBe('調べて')
