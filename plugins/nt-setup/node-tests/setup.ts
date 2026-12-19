@@ -340,13 +340,13 @@ esac`
   home.fake('orca', orca(''))
   home.fake('launchctl', 'exit 0')
   mkdirSync(home.at('.orca/cli/bin'), { recursive: true })
-  writeFileSync(home.at('.orca/cli/bin/orca'), `#!/bin/bash\n${orca('{"name":"notify"}')}\n`, { mode: 0o755 })
-  const install = (os: string) => setup(home, ['install', 'owner-notify', 'BOT=notify'], { NT_SETUP_EXTRA_ROOTS: '', NT_SETUP_OS: os, NT_SETUP_DRY_REGISTER: '' }).stdout
+  writeFileSync(home.at('.orca/cli/bin/orca'), `#!/bin/bash\n${orca('{"name":"asst"}')}\n`, { mode: 0o755 })
+  const install = (os: string) => setup(home, ['install', 'owner-notify', 'BOT=asst'], { NT_SETUP_EXTRA_ROOTS: '', NT_SETUP_OS: os, NT_SETUP_DRY_REGISTER: '' }).stdout
 
-  assert.equal(count(install('Darwin'), /^ask: Orca に bot notify が無く/), 1, 'macOS では ~/.orca/cli/bin を足さない')
+  assert.equal(count(install('Darwin'), /^ask: Orca に bot asst が無く/), 1, 'macOS では ~/.orca/cli/bin を足さない')
   assert.equal(home.read('created') ?? '', '', 'bot が見えなければ登録しない')
   install('Linux')
-  assert.ok((home.read('created') ?? '').includes('--name owner-notify --bot notify'), 'Linux では ~/.orca/cli/bin の orca で bot を見つけて登録する')
+  assert.ok((home.read('created') ?? '').includes('--name owner-notify --bot asst'), 'Linux では ~/.orca/cli/bin の orca で bot を見つけて登録する')
   assert.match(home.read('.claude/scripts/job-lib.ts') ?? '', /process\.platform === 'linux' \? `\$\{HOME\}\/\.orca\/cli\/bin:`/, 'ジョブの共通スクリプトも Linux では ~/.orca/cli/bin を先に探す')
 })
 
