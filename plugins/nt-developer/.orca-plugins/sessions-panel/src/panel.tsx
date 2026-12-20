@@ -9,8 +9,8 @@ const openChildren = atom<Record<string, true>>({})
 
 type LimitsId = 'claude' | 'agy'
 
-/** 閉じた利用枠の節。既定で開いておく。 */
-const closedLimits = atom<Partial<Record<LimitsId, true>>>({})
+/** 開いた利用枠の節。既定で閉じておく。 */
+const openLimits = atom<Partial<Record<LimitsId, true>>>({})
 
 /** 中身を読み直し、mod が書き直したときとワークスペースを切り替えたときに受け取る。 */
 export function setup(ctx: PanelContext): void {
@@ -82,13 +82,13 @@ function LimitView({ label, limit, longReset }: { label: string; limit: PanelLim
 type LimitItem = { label: string; limit: PanelLimit; longReset: boolean }
 
 function toggleLimits(id: LimitsId): void {
-  const { [id]: closed, ...rest } = read(closedLimits)
-  set(closedLimits, closed ? rest : { ...rest, [id]: true })
+  const { [id]: opened, ...rest } = read(openLimits)
+  set(openLimits, opened ? rest : { ...rest, [id]: true })
 }
 
 /** 利用枠の節。見出しを押すと開け閉めでき、閉じたら見出しの横に使用率だけを出す。 */
 function LimitsSection({ id, title, items }: { id: LimitsId; title: string; items: LimitItem[] }) {
-  const closed = read(closedLimits)[id] === true
+  const closed = read(openLimits)[id] !== true
 
   return (
     <Stack gap="md">
