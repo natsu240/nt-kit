@@ -10,7 +10,7 @@ import type { AgyLimit, PanelAnswer, PanelLink, SessionFile } from './protocol'
 import { runTool } from './run'
 import { stopSetupWatch, watchSetup } from './setup'
 import { trustWorkspaces } from './trust'
-import { forgetWslHomes, runningWsl } from './wsl'
+import { forgetWslHomes, runInRunningWsl, runningWsl } from './wsl'
 
 /** nt-developer の mod がセッションごとの中身を書く、ホームの下のフォルダ。 */
 const statuslineDir = (home: string) => join(home, '.claude', 'nt-developer', 'statusline')
@@ -62,6 +62,9 @@ const agyBins = () =>
   process.env.NT_SESSIONS_AGY
     ? [process.env.NT_SESSIONS_AGY]
     : [join(homedir(), '.local', 'share', 'agy', 'agy'), 'agy', join(homedir(), '.local', 'bin', 'agy')]
+
+/** Windows の Orca から、WSL に入れた agy の利用枠を取る sh。Windows には agy が無く、worker は WSL の実行ファイルを直に起動できない。起動スクリプトより本物を先に試す。 */
+const WSL_AGY_USAGE = 'for b in "$HOME/.local/share/agy/agy" "$HOME/.local/bin/agy"; do [ -x "$b" ] && exec "$b" usage --json; done; exit 1'
 
 /** Orca がエージェントのセッションを記録している DB。Orca の内部の形式なので、読めなければ Antigravity チャットのカードを出さないだけにする。テストは `NT_SESSIONS_ORCA_DB` で差し替える。 */
 const orcaDb = () => process.env.NT_SESSIONS_ORCA_DB ?? join(homedir(), 'Library', 'Application Support', 'orca', 'agent-session-domain.db')
@@ -171,10 +174,11 @@ let agy: AgyLimit[] | undefined
 /** agy の利用枠を最後に取りに行った時刻。 */
 let agyAt = Number.NEGATIVE_INFINITY
 
-/** agy の利用枠を取り直し、変わっていればパネルへ送る。取れなければ前に取れた値を残す。 */
+/** agy の利用枠を取り直し、変わっていればパネルへ送る。手元に agy が無ければ、動いている WSL の agy に聞く。取れなければ前に取れた値を残す。 */
 async function refreshAgy(orca: OrcaWorkerApi): Promise<void> {
   const started = generation
-  const stdout = await runFirst(agyBins(), ['usage', '--json'], 30_000)
+  const local = await runFirst(agyBins(), ['usage', '--json'], 30_000)
+  const stdout = local ?? (started === generation ? await runInRunningWsl(WSL_AGY_USAGE, 30_000) : undefined)
   const list = stdout === undefined ? undefined : parseAgyUsage(stdout)
   if (!list || started !== generation) return
 
