@@ -1,7 +1,7 @@
 {
   "name": "nt-developer",
   "description": "個人用の Claude Code プラグインの開発用の部分。Git・PR・コードスタイル・資料の横断検索・ブラウザと Mac アプリの操作・トークン消費の分析・出力スタイルを持つ。他の人は使うな。",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "author": {
     "name": "natsu240"
   },

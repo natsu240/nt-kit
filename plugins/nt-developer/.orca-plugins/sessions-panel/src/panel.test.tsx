@@ -29,10 +29,16 @@ const answer: PanelAnswer = {
   sessions: [session, { ...session, sessionId: 's2', title: 'レビュー' }],
 }
 
+/** 利用枠の節が閉じていれば、見出しを押して開く。 */
+async function openLimits(view: Awaited<ReturnType<typeof mount>>, title: string): Promise<void> {
+  if (view.find({ type: 'Button', text: title })?.props.icon === 'expand') await view.press({ type: 'Button', text: title })
+}
+
 test('Claude の利用枠を一番上に1回だけ出し、セッションをカードで並べる', async () => {
   const host = mockHost({ requests: { 'panel.get': () => answer } })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Claude の利用枠' }))
+  await openLimits(view, 'Claude の利用枠')
   assert.ok(view.find({ text: '5時間' }))
   assert.ok(view.find({ text: '見込み 120%' }))
   assert.ok(view.find({ text: /^リセット \d\d:\d\d$/ }))
@@ -153,6 +159,7 @@ test('agy の利用枠を Claude の利用枠と別の見出しで出し、無�
   const host = mockHost({ requests: { 'panel.get': () => withAgy } })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Antigravity の利用枠' }))
+  await openLimits(view, 'Antigravity の利用枠')
   assert.ok(view.find({ text: '7日' }))
   assert.ok(view.find({ text: '1%' }))
   assert.ok(view.find({ text: /^リセット \d+\/\d\d\(.\) \d\d:\d\d$/ }))
@@ -192,23 +199,24 @@ test('Antigravity チャットのカードに Gemini の印とフォルダ名を
   await view.unmount()
 })
 
-test('利用枠の節は既定で開き、見出しを押すと閉じて使用率だけを見出しの横に出し、もう一度押すと開く', async () => {
+test('利用枠の節は既定で閉じて使用率だけを見出しの横に出し、見出しを押すと開き、もう一度押すと閉じる', async () => {
   const withAgy: PanelAnswer = { ...answer, agy: [{ label: '7日', limit: { percent: 0.83, resetsAt: Date.now() + 6 * 86_400_000 } }] }
   const host = mockHost({ requests: { 'panel.get': () => withAgy } })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: '見込み 120%' }))
-  assert.equal(view.find({ text: '5時間 75%・7日 18%' }), null)
-  await view.press({ type: 'Button', text: 'Claude の利用枠' })
-  assert.ok(view.find({ text: '5時間 75%・7日 18%' }))
+  assert.ok(view.find({ type: 'Text', text: '5時間 75%・7日 18%' }))
+  assert.ok(view.find({ type: 'Text', text: '7日 1%' }))
   assert.equal(view.find({ text: '見込み 120%' }), null)
-  assert.ok(view.find({ text: 'Antigravity の利用枠' }))
-  assert.ok(view.find({ text: /^リセット \d+\/\d\d\(.\) \d\d:\d\d$/ }))
-  await view.press({ type: 'Button', text: 'Antigravity の利用枠' })
-  assert.ok(view.find({ text: '7日 1%' }))
   assert.equal(view.find({ text: /^リセット/ }), null)
   await view.press({ type: 'Button', text: 'Claude の利用枠' })
   assert.ok(view.find({ text: '見込み 120%' }))
-  assert.equal(view.find({ text: '5時間 75%・7日 18%' }), null)
+  assert.equal(view.find({ type: 'Text', text: '5時間 75%・7日 18%' }), null)
+  assert.ok(view.find({ type: 'Text', text: '7日 1%' }))
+  await view.press({ type: 'Button', text: 'Antigravity の利用枠' })
+  assert.ok(view.find({ text: /^リセット \d+\/\d\d\(.\) \d\d:\d\d$/ }))
+  assert.equal(view.find({ type: 'Text', text: '7日 1%' }), null)
+  await view.press({ type: 'Button', text: 'Claude の利用枠' })
+  assert.ok(view.find({ type: 'Text', text: '5時間 75%・7日 18%' }))
+  assert.equal(view.find({ text: '見込み 120%' }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
