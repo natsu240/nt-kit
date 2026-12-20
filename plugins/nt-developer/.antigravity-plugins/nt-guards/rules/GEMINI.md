@@ -7,7 +7,7 @@
 ## Orca の機能
 
 - 構成図・比較表・フロー・モックアップなど視覚的に示す方が分かりやすい場面では、Orca の inline visuals（`orca-chat-visuals`）を使って HTML で出力しろ。
-- ワークツリー操作・ターミナル・内蔵ブラウザには `orca-cli` スキルを、GUI 操作が必要なネイティブアプリや外部ブラウザには `orca-computer-use` スキルを使え。ログインが要るページは、ログイン済みのユーザーの Google Chrome を `orca computer` で操作して開け（ユーザーの手は止めない）。
+- ワークツリー操作・ターミナル・内蔵ブラウザには `orca-cli` スキルを、GUI 操作が必要なネイティブアプリや外部ブラウザには `orca-computer-use` スキルを使え。ログインが要るページは、ログイン済みのユーザーの Google Chrome を `orca computer` で操作して開け（ユーザーの手は止めない）。WSL からは Windows 側の `/mnt/c/Users/PC_User/AppData/Local/Programs/orca/resources/bin/orca.exe computer` を使え。
 - コード変更や実装作業を始めるときは、メインチェックアウト（`main` 等）上で直接ブランチを切らず、`orca worktree create --name <名> --agent antigravity --surface chat --prompt "<要約>"` で子ワークツリーと新しい Antigravity チャットを作って引き継げ。
 
 ## 過去の経緯・横断検索
