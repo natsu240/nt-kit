@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -134,14 +134,15 @@ async function withWorker(
   }
 }
 
-/** 偽の `wsl.exe` を、監視している手元のフォルダの外の `home` に置く。`running` の distro が動いていることにし、ホームには `home` を返す。受けた引数の一覧を返す関数を返す。worker を動かす前に呼べ。起動時の問い合わせが本物の WSL のホームを覚えてしまう。 */
-function fakeWsl(running: string[], home: string): () => string[][] {
+/** 偽の `wsl.exe` を、監視している手元のフォルダの外の `home` に置く。`running` の distro が動いていることにし、ホームには `home` を、agy の利用枠には `agyOutput` を返す。受けた引数の一覧を返す関数を返す。worker を動かす前に呼べ。起動時の問い合わせが本物の WSL のホームを覚えてしまう。 */
+function fakeWsl(running: string[], home: string, agyOutput = ''): () => string[][] {
   const log = join(home, 'wsl.log')
   const script = [
     "import { appendFileSync } from 'node:fs'",
     'const args = process.argv.slice(2)',
     `appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')`,
-    `process.stdout.write(args[0] === '-l' ? ${JSON.stringify(running.map(r => `${r}\r\n`).join(''))} : ${JSON.stringify(`${home}\n`)})`,
+    `const agy = String(args.at(-1)).includes('usage --json')`,
+    `process.stdout.write(args[0] === '-l' ? ${JSON.stringify(running.map(r => `${r}\r\n`).join(''))} : agy ? ${JSON.stringify(agyOutput)} : ${JSON.stringify(`${home}\n`)})`,
   ].join('\n')
   const bin = join(home, 'wsl.mjs')
   writeFileSync(bin, script)
@@ -853,11 +854,27 @@ test('フォーカス中のワークスペースが手元の一覧に無けれ�
   })
 })
 
-test('手元のワークスペースにフォーカスしていれば WSL に問い合わせない', async () => {
-  const calls = fakeWsl(['Ubuntu'], mkdtempSync(join(tmpdir(), 'nt-wsl-home-')))
+test('手元のワークスペースにフォーカスしていれば WSL のホームを引かず、WSL のセッションを読まない', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'nt-wsl-home-'))
+  const calls = fakeWsl(['Ubuntu'], home)
   await withWorker({}, { 'workspace.readContext': context(ws(1)) }, async worker => {
     await worker.request('panel.get')
-    assert.throws(() => calls())
+    await wait(500)
+    const seen = existsSync(join(home, 'wsl.log')) ? calls() : []
+    assert.deepEqual(
+      seen.filter(args => args.join(' ').includes('wslpath')),
+      [],
+    )
+  })
+})
+
+test('手元に agy が無ければ、動いている WSL の agy に利用枠を聞く', async () => {
+  const usage = agyUsage([{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.02, reset_time: '2026-12-21T03:40:14Z' }] }])
+  const calls = fakeWsl(['Ubuntu'], mkdtempSync(join(tmpdir(), 'nt-wsl-home-')), usage)
+  await withWorker({}, { 'workspace.readContext': context(ws(1)) }, async worker => {
+    await worker.request('panel.get')
+    assert.deepEqual((await agyPost(worker))?.agy, [{ label: '7日', limit: { percent: 98, resetsAt: Date.parse('2026-12-21T03:40:14Z') } }])
+    assert.ok(calls().some(args => args.slice(0, 5).join(' ') === '-d ubuntu -e sh -c'))
   })
 })
 

@@ -37,17 +37,34 @@ async function distroHome(bin: string, distro: string): Promise<string | undefin
 
 export type RunningWsl = { distro: string; home: string }
 
+/** 動いている WSL の distro の名前（小文字）。止まっている WSL は起こさない。 */
+async function runningDistros(bin: string): Promise<Set<string>> {
+  const stdout = await runTool(bin, ['-l', '--running', '-q'])
+
+  return stdout ? parseDistroList(stdout) : new Set()
+}
+
 /** 動いている WSL の distro の名前（小文字）と、ホームの Windows から読めるパス（UNC）を返す。止まっている WSL は起こさない。 */
 export async function runningWsl(): Promise<RunningWsl[]> {
   const bin = wslBin()
   if (!bin) return []
 
-  const stdout = await runTool(bin, ['-l', '--running', '-q'])
-  if (!stdout) return []
-
-  const found = await Promise.all([...parseDistroList(stdout)].map(async distro => ({ distro, home: await distroHome(bin, distro) })))
+  const found = await Promise.all([...(await runningDistros(bin))].map(async distro => ({ distro, home: await distroHome(bin, distro) })))
 
   return found.filter((wsl): wsl is RunningWsl => wsl.home !== undefined)
+}
+
+/** 動いている WSL の distro で `script` を sh に渡して動かし、最初に成功した distro の標準出力を返す。Windows 以外やどの distro でも失敗したときは undefined。止まっている WSL は起こさない。 */
+export async function runInRunningWsl(script: string, timeoutMs: number): Promise<string | undefined> {
+  const bin = wslBin()
+  if (!bin) return undefined
+
+  for (const distro of await runningDistros(bin)) {
+    const stdout = await runTool(bin, ['-d', distro, '-e', 'sh', '-c', script], timeoutMs)
+    if (stdout) return decodeWslOutput(stdout)
+  }
+
+  return undefined
 }
 
 export function forgetWslHomes(): void {
